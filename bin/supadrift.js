@@ -7,7 +7,7 @@ const path = require('path');
 const secrets = require('../src/secrets');
 const { summaryOf, exitCodeFor } = require('../src/summary');
 const { switchedOff } = require('../src/checks');
-const { detectLang, invalidLang, t, helpText } = require('../src/lang');
+const { detectLang, invalidLang, readLangFlag, t, helpText } = require('../src/lang');
 
 // CO BYLO WIADOMO O PRZEBIEGU, ZANIM PADL. Opcje zyja wewnatrz main(), a
 // ostatnia siatka lapie blad na poziomie modulu — wiec przy --json sciezka
@@ -74,7 +74,14 @@ function parseArgs(argv, lang) {
     switch (a) {
       case '-h': case '--help': o.help = true; break;
       case '-v': case '--version': o.version = true; break;
-      case '--lang': o.lang = need(); break;
+      case '--lang': {
+        const got = readLangFlag(argv, i);
+        if (!got || got.missing) throw exitError(t(lang, 'langNeedsValue'), 2);
+        if (got.value !== 'en' && got.value !== 'pl') throw exitError(t(lang, 'langUnknown'), 2);
+        o.lang = got.value;
+        i = got.nextIndex;
+        break;
+      }
       case '--migrations': o.migrationsDir = need(); break;
       case '--via-cli': o.viaCli = true; break;
       case '--workdir': o.workdir = need(); break;
@@ -108,7 +115,10 @@ function parseArgs(argv, lang) {
         // W tym miejscu nie ma jeszcze czego zarejestrowac w redact(), wiec
         // jedyna obrona jest nie wypisywac tego wcale.
         if (a.startsWith('--lang=')) {
-          o.lang = a.slice('--lang='.length);
+          const got = readLangFlag(argv, i);
+          if (!got || got.missing) throw exitError(t(lang, 'langNeedsValue'), 2);
+          if (got.value !== 'en' && got.value !== 'pl') throw exitError(t(lang, 'langUnknown'), 2);
+          o.lang = got.value;
           break;
         }
         if (!a.startsWith('-')) {
