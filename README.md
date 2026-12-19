@@ -1,11 +1,60 @@
 # supadrift
 
+[![tests](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml/badge.svg)](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml)
+
 **English** · [Polski](README.pl.md)
 
-supadrift compares the **permissions** your SQL migrations describe with the
-permissions actually in force in a Supabase database: `grant` and `revoke` on
-functions, RLS policies, `search_path` on `SECURITY DEFINER` functions, and
-grants at table and column level.
+**supadrift compares the permissions your SQL migrations describe with the permissions actually in force in a Supabase database.**
+
+supadrift is an independent tool and is not affiliated with or endorsed by Supabase.
+
+It is a read-only CLI for `GRANT` and `REVOKE` on functions, RLS policies, `search_path` on `SECURITY DEFINER` functions, and grants at table and column level. Release notes live in [CHANGELOG.md](CHANGELOG.md).
+
+## Quick start
+
+```
+npx supadrift --via-cli
+```
+
+Node 18 or newer, run from a Supabase project directory linked with the
+Supabase CLI — that path needs no password at all. Without the CLI, put the
+address in `SUPADRIFT_DB_URL` or in `.env`; it is never taken as an argument,
+because arguments end up in the shell history. supadrift only reads.
+`--help` and CLI errors default to English; `--lang pl` switches them to Polish.
+
+A real finding from the known-answer scenario (the report itself is still Polish):
+
+```
+JEST W OBU, ALE INACZEJ  (1)
+  public.refund_quota(uuid, text)
+      service_role     baza ma EXECUTE, w migracjach tego nadania NIE MA
+NIE MA KTO WOLAC  (1)
+  public.refund_quota(uuid, text)     martwa: w migracjach
+      revoke bez pary: 20240115120000_refund_quota.sql:58
+```
+
+> *In both, but different — the database grants `EXECUTE` on `refund_quota` to
+> `service_role`, the migrations do not. Nothing can call it: after the revoke
+> from `public`, only the owner holds `EXECUTE`.*
+
+| exit | meaning |
+|---|---|
+| `0` | clean — checked, and the permission layer matches |
+| `1` | drift found |
+| `2` | error — could not check |
+
+## CI
+
+Copy [`.github/workflows/example.yml`](.github/workflows/example.yml) into the
+repository that owns the migrations. Findings can go to GitHub code scanning
+with `--sarif`; details are in [In CI](#in-ci). This repository's own tests run
+from [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+## Related MIT tools
+
+[odd-one-out](https://github.com/wojnarowicz-dev/odd-one-out) ·
+[looks-clean](https://github.com/wojnarowicz-dev/looks-clean) ·
+[said-vs-done](https://github.com/wojnarowicz-dev/said-vs-done)
 
 That is a different layer from schema diffing. **Atlas**, **pg-schema-diff** and
 **Liquibase** compare *structure* — tables, columns, indexes, constraints, views.
@@ -21,79 +70,6 @@ files**. The gap between the two is a real class of bug, and nothing reports it:
 > deployment. The database was "correct" (privileges exactly as instructed), the
 > files were "correct" (the revoke sat where it was meant to), and the function
 > was dead. It took a second migration, found by hand, to fix it.
-
-## What changed in 0.2.1
-
-**Nothing about the exit codes, and nothing about what is reported.** One
-number in the summary was under-reporting, and two lists that nothing held
-together now are held.
-
-* **`explained` counts all four `--allow-*` lists.** Three of them removed
-  their items without counting them, so "there are no such cases" and "there
-  are, somebody looked at them and set them aside" reached a build as the same
-  number. On the database this tool was built for that was six tables, each
-  with a paragraph of reasoning written beside it in `supadrift.json`, and the
-  field reported two. It now reports eight, and the run prints their names — on
-  screen and under `setAside` in the JSON — because a number with nothing
-  behind it is a request to be trusted.
-* **The set of checks lives in one place.** It was written out by hand in the
-  Scope table on both pages, in the `--no-*` switches of the help, and in an
-  anonymous array of eight variable names that counted how many checks a run
-  had no opinion on. A test now holds all three to `src/checks.js`, in both
-  directions: a check with no row on the page is red, and a switch with no
-  check behind it is red.
-
-## What changed in 0.2.0
-
-**If you run this in CI, read this line.** The exit codes have NOT moved, and
-that is deliberate: `2` already meant "I could not check" and `1` already
-meant "there are findings". What is new is that a machine can now see the same
-thing without parsing prose — and that **`--json` finally writes a body when
-the run fails**. It used to produce an exit code and an empty stream, so a
-reader of the file alone could not tell "could not check" from "did not
-start".
-
-```json
-{
-  "summary": { "actionable": 0, "explained": 0, "notApplicable": 0,
-               "unreachable": 1,
-               "unreachableIs": { "aQuestionForAPerson": 0, "couldNotBeRead": 1 } },
-  "error": "..."
-}
-```
-
-Every successful run carries the same four numbers, on screen and in the JSON.
-
-**`1` is state-based here, and that is a departure from the sibling tools.**
-They report what is NEW, because each keeps a snapshot of the previous run.
-This one keeps none — it compares migrations against a live database, and
-there is nothing to diff against. Making it differential would mean inventing
-a baseline; making it quiet by default would remove the only thing it can tell
-a build today. So findings still fail the build, exactly as in 0.1.x.
-
-**What the four numbers do and do not count.** `notApplicable` counts CHECKS
-switched off with `--no-tables` and friends, not items — switching off a check
-removes an opinion, not a finding. `explained` counts what **all four**
-`--allow-*` lists set aside, plus what the migrations do not model.
-
-The other three lists used to drop their items without counting them, so "there
-are no such cases" and "there are, somebody looked at them and set them aside"
-reached a build as the same number. On the project this tool was built for that
-was six tables, each with a paragraph of reasoning written beside it in
-`supadrift.json`, and the field reported two. It now reports eight — and the run
-prints their names, on screen and under `setAside` in the JSON, because a number
-with nothing behind it is a request to be trusted.
-
-## Run it without installing
-
-```
-npx supadrift --via-cli
-```
-
-Node 18 or newer, run from a Supabase project directory linked with the
-Supabase CLI — that path needs no password at all. Without the CLI, put the
-address in `SUPADRIFT_DB_URL` or in `.env`; it is never taken as an argument,
-because arguments end up in the shell history. supadrift only reads.
 
 ---
 
@@ -298,10 +274,10 @@ from point 4 is the better choice.
 
 ---
 
-## Quick start
+## From a clone
 
-From a clone. Installed from the registry, `pg` comes with the package and the
-command is `supadrift` — or `npx supadrift`, as at the top of this page.
+Installed from the registry, `pg` comes with the package and the command is
+`supadrift` — or `npx supadrift`, as at the top of this page.
 
 ```bash
 cd supadrift
@@ -322,9 +298,6 @@ Or pointing at a directory and connecting directly:
 export SUPADRIFT_DB_URL="postgresql://supadrift_ro:...@..."
 node bin/supadrift.js --migrations ../my-project/supabase/migrations
 ```
-
-Exit codes: **0** clean, **1** drift found, **2** error. Suitable for CI without
-a wrapper.
 
 ---
 
@@ -660,7 +633,9 @@ names below are neutralised; **the fixtures in `test/` use real names from the
 author's private project and run only there** — which is why they were left
 alone. The shape of the check is identical.
 
-**A note on language.** The report itself is written in Polish. The blocks below
+**A note on language.** `--help` and CLI error messages default to English;
+`--lang pl` (or `LANG=pl*` when `--lang` is omitted) switches those to Polish.
+The drift report itself is still written in Polish. The blocks below
 are the tool's real output, verbatim — not a translation — with an English gloss
 underneath each one. `tools/readme-gate.js` reproduces this scenario with the
 real code and fails if these blocks stop matching what the tool prints.
@@ -714,7 +689,7 @@ agreed with the migration and both were wrong. Drift there is **zero**, and the
 intent check still says `dead: in both`. That scenario is the first test in
 `test/intent.test.js` and runs without a database.
 
-All of it: `npm test` — 180 tests, no connection to anything.
+All of it: `npm test` — 195 tests, no connection to anything.
 
 ## The six triggers that were not in the mock
 
@@ -884,7 +859,9 @@ and it turns out to be no easier to avoid in the tooling that hunts it.
 --no-fix                do not print the repair migration
 --json                  output as JSON
 --env-file <file>       where to read .env from (default ./.env)
+--lang <en|pl>          language of help and CLI messages (default English)
 -h, --help
+-v, --version           print the version and exit
 ```
 
 `--as-of` is useful beyond testing: it answers "what would the drift look like if
@@ -898,7 +875,9 @@ and in the Security tab. That is the difference between a tool you have to
 remember and one that speaks up by itself.
 
 A ready file to copy:
-[`.github/workflows/example.yml`](.github/workflows/example.yml). In short:
+[`.github/workflows/example.yml`](.github/workflows/example.yml).
+This repository's own test workflow is
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml). In short:
 
 ```yaml
 permissions:

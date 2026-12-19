@@ -166,6 +166,21 @@ test('wymagania GitHuba, ktorych schemat nie wymusza', async () => {
     assert.equal(run.tool.driver.name, 'supadrift');
     assert.ok(run.tool.driver.rules.length > 0);
 
+    const outside = buildSarif(ctx, {
+      baseDir: path.join(dir, 'nested'),
+      migrationsDir: dir,
+      version: '0.1.0',
+    });
+    assert.ok(outside.warnings.length > 0, 'a path outside the base directory must warn');
+    assert.match(outside.warnings[0], /path is outside the base directory/);
+    const outsidePl = buildSarif(ctx, {
+      baseDir: path.join(dir, 'nested'),
+      migrationsDir: dir,
+      version: '0.1.0',
+      lang: 'pl',
+    });
+    assert.match(outsidePl.warnings[0], /ścieżka poza katalogiem bazowym/);
+
     for (const r of run.results) {
       assert.equal(r.level, 'note', 'poziom ma byc note, nigdy error — patrz README');
       assert.ok(r.message.text.length > 0);

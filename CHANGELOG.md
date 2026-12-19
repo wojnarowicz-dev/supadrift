@@ -1,0 +1,75 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+## Unreleased
+
+CLI and documentation polish. The package version is unchanged.
+
+* `--version` and `-v` print the version from `package.json` and exit `0`.
+* `--help` and CLI error messages default to English. Polish is available with `--lang pl`, or when `LANG=pl*` and `--lang` is not passed. Polish help and errors now use diacritics.
+* Unknown options and unexpected positional arguments report a clear English message by default (`unexpected positional argument: (content omitted)`). The argument value is still never echoed.
+* An invalid `--lang` value is not printed. SARIF path warnings and read-only driver errors follow the same language as the rest of the CLI. Library calls that omit a language stay in English, so tests do not depend on the host locale.
+* `--version` is handled after argument parsing, so `--only -v` is a filter value and `--version --bogus` still reports the unknown option. Locale detection follows POSIX order (`LC_ALL`, then `LC_MESSAGES`, then `LANG`), and the last `--lang` flag wins.
+
+## 0.2.1
+
+**Nothing about the exit codes, and nothing about what is reported.** One
+number in the summary was under-reporting, and two lists that nothing held
+together now are held.
+
+* **`explained` counts all four `--allow-*` lists.** Three of them removed
+  their items without counting them, so "there are no such cases" and "there
+  are, somebody looked at them and set them aside" reached a build as the same
+  number. On the database this tool was built for that was six tables, each
+  with a paragraph of reasoning written beside it in `supadrift.json`, and the
+  field reported two. It now reports eight, and the run prints their names — on
+  screen and under `setAside` in the JSON — because a number with nothing
+  behind it is a request to be trusted.
+* **The set of checks lives in one place.** It was written out by hand in the
+  Scope table on both pages, in the `--no-*` switches of the help, and in an
+  anonymous array of eight variable names that counted how many checks a run
+  had no opinion on. A test now holds all three to `src/checks.js`, in both
+  directions: a check with no row on the page is red, and a switch with no
+  check behind it is red.
+
+## 0.2.0
+
+**If you run this in CI, read this line.** The exit codes have NOT moved, and
+that is deliberate: `2` already meant "I could not check" and `1` already
+meant "there are findings". What is new is that a machine can now see the same
+thing without parsing prose — and that **`--json` finally writes a body when
+the run fails**. It used to produce an exit code and an empty stream, so a
+reader of the file alone could not tell "could not check" from "did not
+start".
+
+```json
+{
+  "summary": { "actionable": 0, "explained": 0, "notApplicable": 0,
+               "unreachable": 1,
+               "unreachableIs": { "aQuestionForAPerson": 0, "couldNotBeRead": 1 } },
+  "error": "..."
+}
+```
+
+Every successful run carries the same four numbers, on screen and in the JSON.
+
+**`1` is state-based here, and that is a departure from the sibling tools.**
+They report what is NEW, because each keeps a snapshot of the previous run.
+This one keeps none — it compares migrations against a live database, and
+there is nothing to diff against. Making it differential would mean inventing
+a baseline; making it quiet by default would remove the only thing it can tell
+a build today. So findings still fail the build, exactly as in 0.1.x.
+
+**What the four numbers do and do not count.** `notApplicable` counts CHECKS
+switched off with `--no-tables` and friends, not items — switching off a check
+removes an opinion, not a finding. `explained` counts what **all four**
+`--allow-*` lists set aside, plus what the migrations do not model.
+
+The other three lists used to drop their items without counting them, so "there
+are no such cases" and "there are, somebody looked at them and set them aside"
+reached a build as the same number. On the project this tool was built for that
+was six tables, each with a paragraph of reasoning written beside it in
+`supadrift.json`, and the field reported two. It now reports eight — and the run
+prints their names, on screen and under `setAside` in the JSON, because a number
+with nothing behind it is a request to be trusted.

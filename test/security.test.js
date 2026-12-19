@@ -23,7 +23,9 @@ function run(args, env) {
   return spawnSync(process.execPath, [BIN, ...args], {
     encoding: 'utf8',
     cwd: os.tmpdir(),   // nie czytaj .env ani supadrift.json dewelopera
-    env: Object.assign({}, process.env, { SUPADRIFT_DB_URL: undefined }, env || {}),
+    env: Object.assign({}, process.env, {
+      SUPADRIFT_DB_URL: undefined, LANG: 'C', LC_ALL: 'C', LC_MESSAGES: 'C',
+    }, env || {}),
     timeout: 30000,
   });
 }
@@ -36,12 +38,12 @@ test('nierozpoznany argument nie jest odbijany na wyjscie', () => {
   const out = (r.stdout || '') + (r.stderr || '');
   assert.ok(!out.includes(PASSWORD),
     'text argumentu nie ma prawa trafic do komunikatu — log CI nie jest historia powloki');
-  assert.match(out, /text pominieta/);
+  assert.match(out, /unexpected positional argument: \(content omitted\)/);
 });
 
 test('nazwa opcji jest odbijana, bo pomaga, i nie jest poswiadczeniem', () => {
   const r = run(['--nie-ma-takiej']);
-  assert.match((r.stderr || ''), /nieznana opcja: --nie-ma-takiej/);
+  assert.match((r.stderr || ''), /unknown option: --nie-ma-takiej/);
 });
 
 test('opcja z wartoscia odbija sama nazwe, bez wartosci', () => {
@@ -57,7 +59,7 @@ test('adres w argv jest odrzucany, a jego text nie jest powtarzana', () => {
   assert.equal(r.status, 2);
   const out = (r.stdout || '') + (r.stderr || '');
   assert.ok(!out.includes(PASSWORD));
-  assert.match(out, /historii powloki/);
+  assert.match(out, /shell history/);
 });
 
 // --- BYL BLAD: podproces dziedziczyl haslo -----------------------------------
@@ -226,7 +228,15 @@ test('file, ktory nie jest PEM, tez pada glosno', () => {
   try {
     withoutSslEnv(() => {
       process.env.SUPADRIFT_SSL_CA = file;
-      assert.throws(() => sslFor(ADDRESS), /nie wyglada na certyfikat PEM/);
+      const beforeLang = process.env.LANG;
+      process.env.LANG = 'pl_PL.UTF-8';
+      try {
+        assert.throws(() => sslFor(ADDRESS), /does not look like a PEM certificate/);
+        assert.throws(() => sslFor(ADDRESS, 'pl'), /nie wygląda na certyfikat PEM/);
+      } finally {
+        if (beforeLang === undefined) delete process.env.LANG;
+        else process.env.LANG = beforeLang;
+      }
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

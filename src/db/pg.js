@@ -18,6 +18,7 @@
 
 const { assertReadOnly } = require('./readonly');
 const { registerSecret, describeTarget, redact } = require('../secrets');
+const { t } = require('../lang');
 
 // TLS.
 //
@@ -33,7 +34,8 @@ const { registerSecret, describeTarget, redact } = require('../secrets');
 // SUPADRIFT_SSL_NO_VERIFY=1 zostaje jako furtka na awarie, ale jest ostatnia
 // deska ratunku: wylacza uwierzytelnienie serwera, wiec polaczenie przestaje
 // bronic przed podstawieniem sie pod baze.
-function sslFor(url) {
+function sslFor(url, lang) {
+  const language = lang === 'pl' ? 'pl' : 'en';
   if (/[?&]sslmode=disable\b/i.test(url)) return false;
 
   const caPath = process.env.SUPADRIFT_SSL_CA;
@@ -42,23 +44,13 @@ function sslFor(url) {
     try {
       ca = require('fs').readFileSync(caPath, 'utf8');
     } catch (e) {
-      const err = new Error(
-        'nie da sie odczytac certyfikatu CA wskazanego przez SUPADRIFT_SSL_CA:\n'
-        + '  ' + caPath + '\n'
-        + '  ' + (e.code || e.message) + '\n\n'
-        + 'Sciezka musi wskazywac plik .crt albo .pem pobrany z panelu Supabase\n'
-        + '(Settings -> Database -> SSL Configuration).'
-      );
+      const err = new Error(t(language, 'sslCaUnreadable', caPath, e.code || e.message));
       err.supadriftExit = 2;
       err.supadriftFatal = true;
       throw err;
     }
     if (!/-----BEGIN CERTIFICATE-----/.test(ca)) {
-      const err = new Error(
-        'plik wskazany przez SUPADRIFT_SSL_CA nie wyglada na certyfikat PEM\n'
-        + '  ' + caPath + '\n'
-        + 'Oczekiwany naglowek: -----BEGIN CERTIFICATE-----'
-      );
+      const err = new Error(t(language, 'sslCaNotPem', caPath));
       err.supadriftExit = 2;
       err.supadriftFatal = true;
       throw err;
@@ -74,26 +66,22 @@ function sslFor(url) {
   return { rejectUnauthorized: true };
 }
 
-async function open(url) {
+async function open(url, opts = {}) {
+  const lang = opts.lang === 'pl' ? 'pl' : 'en';
   registerSecret(url);
 
   let Client;
   try {
     ({ Client } = require('pg'));
   } catch {
-    const e = new Error(
-      'Brakuje pakietu `pg`. Zainstaluj go w katalogu supadrift:\n'
-      + '  npm install\n\n'
-      + 'Albo uzyj sciezki bez hasla, jesli masz zalinkowany projekt w Supabase CLI:\n'
-      + '  supadrift --via-cli'
-    );
+    const e = new Error(t(lang, 'pgMissing'));
     e.supadriftExit = 2;
     throw e;
   }
 
   const client = new Client({
     connectionString: url,
-    ssl: sslFor(url),
+    ssl: sslFor(url, lang),
     application_name: 'supadrift (read-only)',
     statement_timeout: 30000,
     connectionTimeoutMillis: 15000,
@@ -105,7 +93,7 @@ async function open(url) {
   // Node'a, ktory wypisuje surowy obiekt bledu i omija nasze redact().
   // Ten sluchacz istnieje wylacznie po to, zeby taka droga nie istniala.
   client.on('error', (e) => {
-    process.stderr.write('\nsupadrift: polaczenie zglosilo blad: '
+    process.stderr.write('\nsupadrift: ' + t(lang, 'pgAsyncError')
       + redact(e && e.message ? e.message : String(e)) + '\n');
     process.exitCode = 2;
   });
@@ -116,7 +104,7 @@ async function open(url) {
   return {
     describe: 'polaczenie bezposrednie -> ' + describeTarget(url),
     async query(sql) {
-      assertReadOnly(sql);
+      assertReadOnly(sql, lang);
       await client.query('begin read only');
       try {
         const res = await client.query(sql);

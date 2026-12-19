@@ -118,7 +118,7 @@ test('pusty dirWith: pada, zamiast wypisac czysto', () => {
     const z = attempt(healthyDir);
     assert.equal(u.threw, true, 'pusty dirWith nie ma prawa dac wyniku');
     assert.equal(u.code, 2);
-    assert.match(u.msg, /ani jednego pliku \.sql/);
+    assert.match(u.msg, /no \.sql file at all/);
     assert.equal(z.threw, false, 'healthyDir dirWith musi przejsc');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -131,7 +131,7 @@ test('dirWith nie istnieje: pada', () => {
   const u = attempt(missing);
   assert.equal(u.threw, true);
   assert.equal(u.code, 2);
-  assert.match(u.msg, /nie da sie odczytac katalogu/);
+  assert.match(u.msg, /cannot read migrations directory/);
 });
 
 test('plik .sql nie do odczytania: pada, a nie pomija po cichu', () => {
@@ -153,7 +153,7 @@ test('--as-of odsiewajacy wszystko: pada, zamiast porownywac pusty obraz', () =>
     const u = attempt(dir, { asOf: '20250101000000' });
     const z = attempt(dir, { asOf: '20270101000000' });
     assert.equal(u.threw, true);
-    assert.match(u.msg, /odsiewa WSZYSTKIE/);
+    assert.match(u.msg, /filters out ALL/);
     assert.equal(z.threw, false, 'sensowny --as-of musi dzialac');
     assert.ok(z.functionCount > 0);
   } finally {
@@ -170,7 +170,9 @@ function run(args) {
     // Katalog bez .env i bez supadrift.json: inaczej test czytalby files
     // dewelopera i przechodzilby albo padal zaleznie od jego maszyny.
     cwd: os.tmpdir(),
-    env: Object.assign({}, process.env, { SUPADRIFT_DB_URL: undefined }),
+    env: Object.assign({}, process.env, {
+      SUPADRIFT_DB_URL: undefined, LANG: 'C', LC_ALL: 'C', LC_MESSAGES: 'C',
+    }),
   });
 }
 
@@ -195,7 +197,9 @@ test('adres bazy nie do sparsowania: code 2, nie code 0', () => {
       encoding: 'utf8',
       timeout: 30000,
       cwd: os.tmpdir(),
-      env: Object.assign({}, process.env, { SUPADRIFT_DB_URL: 'to-nie-jest-adres' }),
+      env: Object.assign({}, process.env, {
+        SUPADRIFT_DB_URL: 'to-nie-jest-adres', LANG: 'C', LC_ALL: 'C', LC_MESSAGES: 'C',
+      }),
     });
     const out = (r.stdout || '') + (r.stderr || '');
     assert.equal(r.status, 2);
@@ -213,12 +217,14 @@ test('uciety supadrift.json: code 2, nie code 0', () => {
       encoding: 'utf8',
       timeout: 30000,
       cwd: os.tmpdir(),
-      env: Object.assign({}, process.env, { SUPADRIFT_DB_URL: undefined }),
+      env: Object.assign({}, process.env, {
+        SUPADRIFT_DB_URL: undefined, LANG: 'C', LC_ALL: 'C', LC_MESSAGES: 'C',
+      }),
     });
     const out = (r.stdout || '') + (r.stderr || '');
     assert.equal(r.status, 2);
     assert.ok(!/CZYSTO/.test(out));
-    assert.match(out, /niepoprawny JSON|blad JSON na pozycji/);
+    assert.match(out, /invalid JSON|JSON error at position/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -233,9 +239,9 @@ test('kontrola dodatnia: zdrowe wejscie DOCHODZI do proby polaczenia', () => {
     const r = run(['--migrations', healthy]);
     const out = (r.stdout || '') + (r.stderr || '');
     assert.equal(r.status, 2);
-    assert.match(out, /Brak adresu polaczenia/,
+    assert.match(out, /No connection address/,
       'zdrowe migracje maja przejsc parsowanie i dojsc do polaczenia');
-    assert.ok(!/niedomkniete|bajt-zerowy|ani jednego pliku/.test(out));
+    assert.ok(!/niedomkniete|bajt-zerowy|no \.sql file at all/.test(out));
   } finally {
     fs.rmSync(healthy, { recursive: true, force: true });
   }

@@ -1,11 +1,56 @@
 # supadrift
 
+[![tests](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml/badge.svg)](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml)
+
 [English](README.md) · **Polski**
 
-supadrift porównuje **uprawnienia**, które opisują Twoje migracje SQL, z tymi,
-które faktycznie obowiązują w bazie Supabase: `grant` i `revoke` na funkcjach,
-polityki RLS, `search_path` w funkcjach `SECURITY DEFINER` oraz nadania na
-tabelach i kolumnach.
+**supadrift porównuje uprawnienia, które opisują Twoje migracje SQL, z uprawnieniami faktycznie obowiązującymi w bazie Supabase.**
+
+supadrift jest niezależnym narzędziem i nie jest powiązany z Supabase ani przez niego wspierany.
+
+To narzędzie tylko do odczytu: `grant` i `revoke` na funkcjach, polityki RLS, `search_path` w funkcjach `SECURITY DEFINER` oraz nadania na tabelach i kolumnach. Historia wydań jest w [CHANGELOG.md](CHANGELOG.md).
+
+## Szybki start
+
+```
+npx supadrift --via-cli
+```
+
+Node 18 albo nowszy, uruchamiane z katalogu projektu Supabase zalinkowanego
+w Supabase CLI — ta droga nie wymaga żadnego hasła. Bez CLI adres bazy wkładasz
+do `SUPADRIFT_DB_URL` albo do `.env`; nigdy nie przyjmujemy go argumentem, bo
+argumenty trafiają do historii powłoki. supadrift wyłącznie czyta.
+`--help` i komunikaty CLI są domyślnie po angielsku; `--lang pl` przełącza je na polski.
+
+Prawdziwe zgłoszenie ze scenariusza znanej odpowiedzi:
+
+```
+JEST W OBU, ALE INACZEJ  (1)
+  public.refund_quota(uuid, text)
+      service_role     baza ma EXECUTE, w migracjach tego nadania NIE MA
+NIE MA KTO WOLAC  (1)
+  public.refund_quota(uuid, text)     martwa: w migracjach
+      revoke bez pary: 20240115120000_refund_quota.sql:58
+```
+
+| kod | znaczenie |
+|---|---|
+| `0` | czysto — sprawdzone, warstwa uprawnień się zgadza |
+| `1` | znaleziono rozjazd |
+| `2` | błąd — nie dało się sprawdzić |
+
+## CI
+
+Skopiuj [`.github/workflows/example.yml`](.github/workflows/example.yml) do
+repozytorium z migracjami. Zgłoszenia mogą trafić do GitHub code scanning
+przez `--sarif`; szczegóły są w [W CI](#w-ci). Testy tego repozytorium chodzą
+z [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+
+## Powiązane narzędzia MIT
+
+[odd-one-out](https://github.com/wojnarowicz-dev/odd-one-out) ·
+[looks-clean](https://github.com/wojnarowicz-dev/looks-clean) ·
+[said-vs-done](https://github.com/wojnarowicz-dev/said-vs-done)
 
 To inna warstwa niż porównywanie schematu. **Atlas**, **pg-schema-diff**
 i **Liquibase** porównują *strukturę* — tabele, kolumny, indeksy, ograniczenia,
@@ -22,77 +67,6 @@ nic:
 > wdrożenia. Baza była „poprawna" (uprawnienia dokładnie takie, jakie kazano),
 > pliki były „poprawne" (revoke stoi tam, gdzie miał stać), a funkcja była
 > martwa. Naprawiła to dopiero migracja `20240115140000`, znaleziona ręcznie.
-
-## Co się zmieniło w 0.2.1
-
-**Nic w kodach wyjścia i nic w tym, co jest zgłaszane.** Jedna liczba
-w podsumowaniu zaniżała, a dwie listy, których nic ze sobą nie zestawiało,
-są teraz zestawiane.
-
-* **`explained` liczy wszystkie cztery listy `--allow-*`.** Trzy z nich
-  zdejmowały swoje pozycje bez liczenia ich, więc „nie ma takich przypadków"
-  i „są, ktoś je obejrzał i odłożył" docierały do budowania jako ta sama
-  liczba. W bazie, dla której to narzędzie powstało, było to sześć tabel,
-  każda z akapitem uzasadnienia wpisanym obok w `supadrift.json`, a pole
-  mówiło dwa. Teraz mówi osiem — i przebieg wypisuje ich nazwy, na ekranie
-  i pod `setAside` w JSON-ie, bo liczba, za którą nic nie stoi, jest prośbą
-  o zaufanie.
-* **Zbiór kontroli leży w jednym miejscu.** Był wypisany ręcznie w tabeli
-  „Zakres" na obu stronach, w przełącznikach `--no-*` w pomocy i w bezimiennej
-  tablicy ośmiu nazw zmiennych, która liczyła, ile kontroli wyłączono. Test
-  zestawia teraz wszystkie trzy z `src/checks.js`, w obie strony: kontrola bez
-  wiersza na stronie jest czerwona i przełącznik bez kontroli za nim też.
-
-## Co się zmieniło w 0.2.0
-
-**Jeśli uruchamiasz to w CI, przeczytaj ten wiersz.** Kody wyjścia **nie**
-zmieniły znaczenia i jest to celowe: `2` już znaczyło „nie dałem rady
-sprawdzić", a `1` — „są rozjazdy". Nowe jest to, że maszyna widzi ten sam
-stan bez czytania prozy — oraz że **`--json` wreszcie wypisuje treść, gdy
-przebieg pada**. Wcześniej dawał kod wyjścia i pusty strumień, więc czytelnik
-samego pliku nie odróżniał „nie dało się sprawdzić" od „w ogóle nie ruszyło".
-
-```json
-{
-  "summary": { "actionable": 0, "explained": 0, "notApplicable": 0,
-               "unreachable": 1,
-               "unreachableIs": { "aQuestionForAPerson": 0, "couldNotBeRead": 1 } },
-  "error": "..."
-}
-```
-
-Każdy udany przebieg niesie te same cztery liczby, na ekranie i w JSON-ie.
-
-**`1` jest tu stanowe i to jest odstępstwo od pozostałych narzędzi.**
-Tamte zgłaszają to, co NOWE, bo każde trzyma migawkę poprzedniego przebiegu.
-To nie trzyma żadnej — porównuje migracje z żywą bazą i nie ma z czym
-różnicować. Zrobienie go różnicowym oznaczałoby zmyślenie bazy porównań;
-uciszenie go domyślnie odebrałoby mu jedyne, co dziś umie powiedzieć
-budowaniu. Więc rozjazdy dalej psują budowanie, dokładnie jak w 0.1.x.
-
-**Czego te cztery liczby nie liczą.** `notApplicable` liczy KONTROLE
-wyłączone przez `--no-tables` i podobne, nie pozycje — wyłączenie kontroli
-zdejmuje opinię, nie znalezisko. `explained` liczy to, co zdjęły **wszystkie
-cztery** listy `--allow-*`, plus to, czego migracje nie modelują.
-
-Pozostałe trzy listy zdejmowały swoje pozycje bez liczenia ich, więc „nie ma
-takich przypadków” i „są, ktoś je obejrzał i odłożył” docierały do budowania
-jako ta sama liczba. W projekcie, dla którego to narzędzie powstało, było to
-sześć tabel, każda z akapitem uzasadnienia wpisanym obok w `supadrift.json`,
-a pole mówiło dwa. Teraz mówi osiem — i przebieg wypisuje ich nazwy, na
-ekranie i pod `setAside` w JSON-ie, bo liczba, za którą nic nie stoi, jest
-prośbą o zaufanie.
-
-## Uruchomienie bez instalowania
-
-```
-npx supadrift --via-cli
-```
-
-Node 18 albo nowszy, uruchamiane z katalogu projektu Supabase zalinkowanego
-w Supabase CLI — ta droga nie wymaga żadnego hasła. Bez CLI adres bazy wkładasz
-do `SUPADRIFT_DB_URL` albo do `.env`; nigdy nie przyjmujemy go argumentem, bo
-argumenty trafiają do historii powłoki. supadrift wyłącznie czyta.
 
 ---
 
@@ -293,9 +267,9 @@ do odczytu z punktu 4.
 
 ---
 
-## Szybki start
+## Z klonu
 
-Z klonu. Po instalacji z rejestru `pg` przychodzi razem z paczką, a polecenie
+Po instalacji z rejestru `pg` przychodzi razem z paczką, a polecenie
 to `supadrift` — albo `npx supadrift`, jak na górze tej strony.
 
 ```bash
@@ -316,9 +290,6 @@ Albo wskazując katalog i łącząc się bezpośrednio:
 export SUPADRIFT_DB_URL="postgresql://supadrift_ro:...@..."
 node bin/supadrift.js --migrations ../moj-projekt/supabase/migrations
 ```
-
-Kody wyjścia: **0** czysto, **1** znaleziono rozjazd, **2** błąd. Nadaje się
-do CI bez owijania.
 
 ---
 
@@ -690,7 +661,7 @@ zgodna i obie były w błędzie. Rozjazd wynosi tam **zero**, a kontrola zamiaru
 i tak mówi `martwa: w obu`. Ten scenariusz jest zapięty w
 `test/intent.test.js` jako pierwszy test i chodzi bez bazy.
 
-Wszystkie przebiegi: `npm test` — 180 testów, bez połączenia z czymkolwiek.
+Wszystkie przebiegi: `npm test` — 195 testów, bez połączenia z czymkolwiek.
 
 ## Sześć wyzwalaczy, których nie było w atrapie
 
@@ -862,7 +833,9 @@ o nią ani trochę trudniej.
 --no-fix                nie wypisuj migracji naprawczej na ekran
 --json                  wynik jako JSON
 --env-file <plik>       skąd czytać .env (domyślnie ./.env)
+--lang <en|pl>          język pomocy i komunikatów CLI (domyślnie angielski)
 -h, --help
+-v, --version           wypisz wersję i zakończ
 ```
 
 `--as-of` przydaje się nie tylko do testów: odpowiada na pytanie „jak

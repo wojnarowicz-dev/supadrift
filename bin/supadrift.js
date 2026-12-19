@@ -7,6 +7,7 @@ const path = require('path');
 const secrets = require('../src/secrets');
 const { summaryOf, exitCodeFor } = require('../src/summary');
 const { switchedOff } = require('../src/checks');
+const { detectLang, invalidLang, t, helpText } = require('../src/lang');
 
 // CO BYLO WIADOMO O PRZEBIEGU, ZANIM PADL. Opcje zyja wewnatrz main(), a
 // ostatnia siatka lapie blad na poziomie modulu — wiec przy --json sciezka
@@ -31,70 +32,7 @@ const { compareTableGrants } = require('../src/tablegrants');
 const { renderReport, renderFix } = require('../src/report');
 const { buildSarif } = require('../src/sarif');
 
-const HELP = [
-  'supadrift — porownuje migracje SQL na dysku z rzeczywistym stanem bazy Supabase',
-  '',
-  'UZYCIE',
-  '  supadrift [opcje]',
-  '',
-  'POLACZENIE (szczegoly w README, sekcja "Polaczenie")',
-  '  Adres bazy WYLACZNIE ze zmiennej srodowiskowej albo z .env:',
-  '    SUPADRIFT_DB_URL   (albo SUPABASE_DB_URL, albo DATABASE_URL)',
-  '  Argument z adresem albo kluczem jest ODRZUCANY — argumenty trafiaja',
-  '  do historii powloki i do logow.',
-  '',
-  '  Albo bez zadnego hasla, jesli masz zalinkowany projekt w Supabase CLI:',
-  '    supadrift --via-cli',
-  '',
-  'OPCJE',
-  '  --migrations <katalog>  katalog z migracjami (domyslnie ./supabase/migrations)',
-  '  --via-cli               czytaj baze przez `supabase db query --linked`',
-  '  --workdir <katalog>     katalog projektu Supabase dla --via-cli',
-  '  --schema <nazwa>        schemat do sprawdzenia, mozna powtorzyc (domyslnie public)',
-  '  --as-of <prefiks>       pomin migracje pozniejsze niz podany prefiks nazwy',
-  '  --only <fragment>       tylko funkcje, ktorych nazwa zawiera fragment',
-  '  --ignore-role <rola>    pomijaj te role przy porownaniu, mozna powtorzyc',
-  '  --no-intent             pomin kontrole zamiaru (funkcje bez wolajacego)',
-  '  --no-tables             pomin sprawdzenie tabel (RLS i FORCE)',
-  '  --no-policies           pomin sprawdzenie polityk',
-  '  --no-secdef             pomin kontrole search_path w SECURITY DEFINER',
-  '  --no-grants             pomin nadania na tabelach i kolumnach',
-  '  --no-triggers           pomin wyzwalacze tabelowe i zdarzeniowe',
-  '  --allow-manual <nazwa>  ten wyzwalacz jest zakladany recznie, poza migracjami;',
-  '                          bedzie wypisywany osobno i nie wplynie na kod wyjscia',
-  '  --no-policy-expr        porownuj polityki bez tresci wyrazen USING/WITH CHECK',
-  '  --allow-owner-only <f>  ta funkcja MA byc dostepna tylko dla wlasciciela,',
-  '                          mozna powtorzyc; przyjmuje nazwe albo pelny podpis',
-  '  --allow-search-path <f> ta funkcja SECURITY DEFINER MA taki search_path,',
-  '                          jaki ma; mozna powtorzyc',
-  '  --allow-no-policy <t>   ta tabela MA miec RLS bez polityk (tylko service_role),',
-  '                          mozna powtorzyc',
-  '                          Te trzy listy nie chowaja pozycji: co zdjely, jest',
-  '                          policzone w "wyjasnione" i wypisane z nazwy.',
-  '  --sarif <plik>          zapisz wynik jako SARIF 2.1.0 (podzbior dla GitHub',
-  '                          code scanning). Z ta opcja kod wyjscia to 0 nawet',
-  '                          przy zgloszeniach — wyniki ida do zakladki Security,',
-  '                          a nie do wyniku budowania. Blad krytyczny nadal daje 2.',
-  '  --sarif-base <katalog>  korzen repozytorium dla sciezek w SARIF',
-  '                          (domyslnie katalog biezacy)',
-  '  --hide-target           nie pokazuj hosta ani identyfikatora projektu',
-  '                          (do logow, ktore zobaczy ktos postronny)',
-  '  --config <plik>         plik z listami wyjatkow (domyslnie supadrift.json',
-  '                          w biezacym katalogu albo w katalogu projektu Supabase)',
-  '  --fix <plik>            zapisz migracje naprawcza do pliku',
-  '  --no-fix                nie wypisuj migracji naprawczej na ekran',
-  '  --json                  wynik jako JSON',
-  '  --env-file <plik>       skad czytac .env (domyslnie ./.env)',
-  '  -h, --help              ta pomoc',
-  '',
-  'KOD WYJSCIA',
-  '  0  czysto        1  znaleziono rozjazd        2  blad',
-  '',
-  'supadrift czyta baze i nic wiecej. Nie tworzy, nie zmienia, nie nadaje,',
-  'nie usuwa. Migracje naprawczej NIE STOSUJE — wypisuje ja do wklejenia.',
-].join('\n');
-
-function parseArgs(argv) {
+function parseArgs(argv, lang) {
   const o = {
     migrationsDir: null,
     viaCli: false,
@@ -123,16 +61,20 @@ function parseArgs(argv) {
     json: false,
     envFile: null,
     help: false,
+    lang: lang || 'en',
+    version: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const need = () => {
       const v = argv[++i];
-      if (v === undefined) throw exitError('opcja ' + a + ' wymaga wartosci', 2);
+      if (v === undefined) throw exitError(t(lang, 'optionNeedsValue', a), 2);
       return v;
     };
     switch (a) {
       case '-h': case '--help': o.help = true; break;
+      case '-v': case '--version': o.version = true; break;
+      case '--lang': o.lang = need(); break;
       case '--migrations': o.migrationsDir = need(); break;
       case '--via-cli': o.viaCli = true; break;
       case '--workdir': o.workdir = need(); break;
@@ -165,10 +107,14 @@ function parseArgs(argv) {
         // o bledzie idzie do logu CI, ktorego historia powloki nie obejmuje.
         // W tym miejscu nie ma jeszcze czego zarejestrowac w redact(), wiec
         // jedyna obrona jest nie wypisywac tego wcale.
-        const label = a.startsWith('-')
-          ? a.split('=')[0]
-          : '(argument bez nazwy, text pominieta)';
-        throw exitError('nieznana opcja: ' + label + '\n\n' + HELP, 2);
+        if (a.startsWith('--lang=')) {
+          o.lang = a.slice('--lang='.length);
+          break;
+        }
+        if (!a.startsWith('-')) {
+          throw exitError(t(lang, 'unexpectedPositional') + '\n\n' + helpText(lang), 2);
+        }
+        throw exitError(t(lang, 'unknownOption', a.split('=')[0]) + '\n\n' + helpText(lang), 2);
       }
     }
   }
@@ -187,7 +133,7 @@ function exitError(msg, code) {
  * dlatego maja miejsce w repozytorium, obok migracji, a nie w historii powloki.
  * Plik NIE MOZE zawierac poswiadczen i supadrift ich stad nie czyta.
  */
-function loadConfig(o) {
+function loadConfig(o, lang) {
   const candidates = o.config
     ? [path.resolve(o.config)]
     : [
@@ -204,42 +150,36 @@ function loadConfig(o) {
       // Komunikat V8 potrafi zawierac FRAGMENT PLIKU. Zostawiamy samo
       // polozenie bledu — plik konfiguracyjny nie ma prawa zawierac
       // poswiadczen, ale nie budujemy bezpieczenstwa na cudzej dyscyplinie.
-      const position = /position (d+)/.exec(String(e.message));
-      throw exitError('nie udalo sie odczytac ' + file
-        + (position ? ' (blad JSON na pozycji ' + position[1] + ')' : ' (niepoprawny JSON)'), 2);
+      const position = /position (\d+)/.exec(String(e.message));
+      throw exitError(t(lang, 'configUnreadable', file)
+        + (position ? t(lang, 'configJsonPosition', position[1]) : t(lang, 'configJsonInvalid')), 2);
     }
     for (const k of ['allowOwnerOnly', 'allowNoPolicy', 'allowSearchPath', 'allowManual', 'ignoreRoles']) {
       if (Array.isArray(cfg[k])) o[k] = o[k].concat(cfg[k].map(String));
     }
     return file;
   }
-  if (o.config) throw exitError('nie znalazlem pliku konfiguracyjnego: ' + o.config, 2);
+  if (o.config) throw exitError(t(lang, 'configMissing', o.config), 2);
   return null;
 }
 
-function resolveMigrationsDir(given) {
+function resolveMigrationsDir(given, lang) {
   const candidates = given
     ? [given]
     : [path.join(process.cwd(), 'supabase', 'migrations'), path.join(process.cwd(), 'migrations')];
   for (const c of candidates) {
     if (fs.existsSync(c) && fs.statSync(c).isDirectory()) return path.resolve(c);
   }
-  throw exitError(
-    'Nie znalazlem katalogu z migracjami.\n'
-    + 'Wskaz go: supadrift --migrations <katalog>\n'
-    + 'Szukalem w: ' + candidates.join(', '),
-    2
-  );
+  throw exitError(t(lang, 'migrationsMissing', candidates.join(', ')), 2);
 }
 
-async function openDriver(o) {
+async function openDriver(o, lang) {
   if (o.viaCli) {
     const cli = require('../src/db/cli');
     const workdir = o.workdir || cli.guessWorkdir(o.migrationsDir) || process.cwd();
-    const driver = await cli.open({ workdir });
+    const driver = await cli.open({ workdir, lang });
     if (o.hideTarget) {
-      driver.describe = 'Supabase CLI (--linked) -> (ukryty, odcisk '
-        + secrets.fingerprint(workdir) + ')';
+      driver.describe = t(lang, 'hiddenCliTarget', secrets.fingerprint(workdir));
     }
     return driver;
   }
@@ -248,27 +188,14 @@ async function openDriver(o) {
     envFile: o.envFile ? path.resolve(o.envFile) : undefined,
   });
   if (!found) {
-    throw exitError(
-      'Brak adresu polaczenia.\n\n'
-      + 'supadrift czyta go WYLACZNIE ze zmiennej srodowiskowej albo z .env —\n'
-      + 'nigdy z argumentu, bo argument zostaje w historii powloki i w logach CI.\n\n'
-      + 'Ustaw jedna z:  ' + secrets.ENV_KEYS.join(', ') + '\n\n'
-      + '  PowerShell:  $env:SUPADRIFT_DB_URL = "postgresql://..."\n'
-      + '  bash:        export SUPADRIFT_DB_URL="postgresql://..."\n'
-      + '  albo wpisz ja do .env obok\n\n'
-      + 'Najlepiej wskaz role tylko do odczytu — jak ja zalozyc, opisuje README\n'
-      + 'w sekcji "Polaczenie". Klucz serwisowy nie jest do tego potrzebny.\n\n'
-      + 'Alternatywa zupelnie bez hasla, jesli masz zalinkowany projekt w CLI:\n'
-      + '  supadrift --via-cli',
-      2
-    );
+    throw exitError(t(lang, 'noConnection', secrets.ENV_KEYS.join(', ')), 2);
   }
   secrets.registerSecret(found.url);
   if (o.hideTarget) secrets.registerTarget(found.url);
   const pg = require('../src/db/pg');
-  const driver = await pg.open(found.url);
+  const driver = await pg.open(found.url, { lang });
   driver.describe = o.hideTarget
-    ? 'polaczenie bezposrednie -> (ukryty, odcisk ' + secrets.fingerprint(found.url) + ')'
+    ? t(lang, 'hiddenDirectTarget', secrets.fingerprint(found.url))
     : driver.describe + '   [' + found.source + ']';
   return driver;
 }
@@ -283,14 +210,25 @@ function filterOnly(map, fragment) {
 
 async function main() {
   const argv = process.argv.slice(2);
-  secrets.refuseCredentialsInArgv(argv);
+  const lang = detectLang(argv, process.env);
+  secrets.refuseCredentialsInArgv(argv, lang);
 
-  const o = parseArgs(argv);
+  const badLang = invalidLang(argv);
+  if (badLang !== null) {
+    throw exitError(badLang === '' ? t(lang, 'langNeedsValue') : t(lang, 'langUnknown'), 2);
+  }
+
+  const o = parseArgs(argv, lang);
   lastOptions = o;
-  if (o.help) { process.stdout.write(HELP + '\n'); return 0; }
+  if (o.help) { process.stdout.write(helpText(lang) + '\n'); return 0; }
+  if (o.version) {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    process.stdout.write(pkg.version + '\n');
+    return 0;
+  }
 
-  o.migrationsDir = resolveMigrationsDir(o.migrationsDir);
-  o.configFile = loadConfig(o);
+  o.migrationsDir = resolveMigrationsDir(o.migrationsDir, lang);
+  o.configFile = loadConfig(o, lang);
   // Ustawienia z .env (np. SUPADRIFT_SSL_CA) musza dojsc do sterownika tak samo
   // jak adres polaczenia — inaczej wpis obok adresu nie robilby nic.
   secrets.applyDotenvSettings({
@@ -298,9 +236,9 @@ async function main() {
     envFile: o.envFile ? path.resolve(o.envFile) : undefined,
   });
 
-  const expectedInfo = buildExpected(o.migrationsDir, { asOf: o.asOf, schemas: o.schemas });
+  const expectedInfo = buildExpected(o.migrationsDir, { asOf: o.asOf, schemas: o.schemas, lang });
 
-  const driver = await openDriver(o);
+  const driver = await openDriver(o, lang);
   let actualInfo;
   let actualTables = new Map();
   let actualPolicies = new Map();
@@ -461,24 +399,22 @@ async function main() {
     }, null, 2)) + '\n');
   } else {
     process.stdout.write(secrets.redact(renderReport(ctx)) + '\n');
-    process.stdout.write('\npodsumowanie: doDecyzji=' + summary.actionable
-      + '  wyjasnione=' + summary.explained
-      + '  nieDotyczy=' + summary.notApplicable
-      + '  nieodczytane=' + summary.unreachable + '\n');
+    process.stdout.write('\n' + t(lang, 'summaryLine',
+      summary.actionable, summary.explained, summary.notApplicable, summary.unreachable) + '\n');
     // LICZBA, ZA KTORA STOJA NAZWY. `wyjasnione` rosnie teraz o to, co zdjely
     // listy --allow-*, i liczba bez nazw jest prosba o zaufanie. Kto wpisal
     // wyjatek pol roku temu, ten musi miec jak zobaczyc, co on dzisiaj ucisza.
     if (allowAside > 0) {
       const co = [intent, rlsIntent, secdef]
         .flatMap((x) => (x && x.setAside ? x.setAside : []));
-      process.stdout.write('   odlozone przez listy wyjatkow: ' + allowAside + '\n');
+      process.stdout.write(t(lang, 'setAsideCount', allowAside) + '\n');
       for (const s of co.slice(0, 10)) {
         process.stdout.write('     ' + s.text + '   (' + s.why + ')\n');
       }
-      if (co.length > 10) process.stdout.write('     ... i ' + (co.length - 10) + ' wiecej\n');
+      if (co.length > 10) process.stdout.write(t(lang, 'setAsideMore', co.length - 10) + '\n');
     }
     if (o.showFix && findings > 0) {
-      process.stdout.write('\nMIGRACJA NAPRAWCZA (do wklejenia — supadrift jej NIE stosuje)\n');
+      process.stdout.write('\n' + t(lang, 'repairHeading') + '\n');
       process.stdout.write('-'.repeat(74) + '\n');
       process.stdout.write(secrets.redact(fixSql) + '\n');
     }
@@ -490,18 +426,18 @@ async function main() {
       baseDir: path.resolve(o.sarifBase || process.cwd()),
       migrationsDir: o.migrationsDir,
       version: pkg.version,
+      lang,
     });
     fs.writeFileSync(path.resolve(o.sarifFile), secrets.redact(JSON.stringify(doc, null, 2)), "utf8");
     if (!o.json) {
-      process.stdout.write('SARIF zapisany do: ' + path.resolve(o.sarifFile)
-        + '  (' + findingCount + ' findingCount)\n');
+      process.stdout.write(t(lang, 'sarifWritten', path.resolve(o.sarifFile), findingCount) + '\n');
     }
     for (const ostrz of warnings) process.stderr.write('supadrift: ' + ostrz + '\n');
   }
 
   if (o.fixFile) {
     fs.writeFileSync(path.resolve(o.fixFile), secrets.redact(fixSql), 'utf8');
-    if (!o.json) process.stdout.write('Migracja naprawcza zapisana do: ' + path.resolve(o.fixFile) + '\n');
+    if (!o.json) process.stdout.write(t(lang, 'fixWritten', path.resolve(o.fixFile)) + '\n');
   }
 
   // Z --sarif wynik idzie do zakladki Security, a nie do wyniku budowania.
@@ -523,8 +459,8 @@ function onFatalError(kind, err) {
   process.stderr.write('\nsupadrift: ' + kind + ': ' + secrets.redact(text) + '\n');
   process.exitCode = 2;
 }
-process.on('uncaughtException', (e) => onFatalError('blad nieobsluzony', e));
-process.on('unhandledRejection', (e) => onFatalError('odrzucona obietnica', e));
+process.on('uncaughtException', (e) => onFatalError(t(detectLang(process.argv.slice(2), process.env), 'fatalUnhandled'), e));
+process.on('unhandledRejection', (e) => onFatalError(t(detectLang(process.argv.slice(2), process.env), 'fatalRejection'), e));
 
 main()
   .then((code) => { process.exitCode = code; })
