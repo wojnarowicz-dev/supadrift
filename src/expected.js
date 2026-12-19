@@ -41,6 +41,8 @@ function fatal(msg) {
 function buildExpected(migrationsDir, opts = {}) {
   const asOf = opts.asOf || null;
   const schemas = opts.schemas || ['public'];
+  const lang = opts.lang === 'pl' ? 'pl' : 'en';
+  const { t } = require('./lang');
 
   // ODPORNOSC. Ponizsze sprawdzenia sa krytyczne, a nie ostrzegawcze, i to jest
   // swiadoma decyzja. Narzedzie, ktore przy nieodczytanych migracjach wypisuje
@@ -52,23 +54,16 @@ function buildExpected(migrationsDir, opts = {}) {
       .filter((f) => f.toLowerCase().endsWith('.sql'))
       .sort();
   } catch (e) {
-    throw fatal('nie da sie odczytac katalogu migracji: ' + migrationsDir + '\n' + e.message);
+    throw fatal(t(lang, 'migrationsUnreadable', migrationsDir, e.message));
   }
 
   if (all.length === 0) {
-    throw fatal(
-      'katalog nie zawiera ani jednego pliku .sql: ' + migrationsDir + '\n\n'
-      + 'Pusty obraz oczekiwany porownany z baza dalby wynik, ktoremu nie wolno\n'
-      + 'ufac, wiec supadrift woli sie tu zatrzymac. Sprawdz sciezke --migrations.'
-    );
+    throw fatal(t(lang, 'migrationsEmpty', migrationsDir));
   }
 
   const files = asOf ? all.filter((f) => f.slice(0, asOf.length) <= asOf) : all;
   if (files.length === 0) {
-    throw fatal(
-      '--as-of ' + asOf + ' odsiewa WSZYSTKIE ' + all.length + ' migracji.\n'
-      + 'Nie ma z czego zbudowac obrazu oczekiwanego.'
-    );
+    throw fatal(t(lang, 'asOfFiltersAll', asOf, all.length));
   }
 
   const functions = new Map();
@@ -97,7 +92,7 @@ function buildExpected(migrationsDir, opts = {}) {
     // Bajt zerowy w pliku SQL znaczy, ze to nie jest tekst, ktory ktos napisal:
     // uciety zapis, zly kodek, plik binarny pod nazwa .sql.
     if (sql.indexOf(String.fromCharCode(0)) !== -1) {
-      damaged.push({ file, kind: 'bajt-zerowy', text: 'plik zawiera bajt 0x00' });
+      damaged.push({ file, kind: 'bajt-zerowy', text: t(lang, 'nulByte') });
       continue;
     }
 
@@ -112,7 +107,7 @@ function buildExpected(migrationsDir, opts = {}) {
     for (const it of issues) {
       damaged.push({
         file, kind: it.kind,
-        text: it.line ? 'wiersz ' + it.line : 'na koncu pliku',
+        text: it.line ? t(lang, 'damagedLine', it.line) : t(lang, 'damagedEof'),
       });
     }
 
@@ -125,14 +120,8 @@ function buildExpected(migrationsDir, opts = {}) {
   }
 
   if (damaged.length) {
-    throw fatal(
-      'nie udalo sie wiarygodnie odczytac ' + damaged.length + ' '
-      + (damaged.length === 1 ? 'migracji' : 'migracji') + ':\n\n'
-      + damaged.map((u) => '  ' + u.file + '  [' + u.kind + '] ' + u.text).join('\n')
-      + '\n\nsupadrift NIE wypisze raportu na niepelnym obrazie. Zero rozjazdow\n'
-      + 'przy nieprzeczytanej migracji znaczyloby "nie umiem sprawdzic", a nie\n'
-      + '"czysto" — i tak wlasnie brzmi najgorszy mozliwy wynik tego narzedzia.'
-    );
+    throw fatal(t(lang, 'damagedMigrations', damaged.length,
+      damaged.map((u) => '  ' + u.file + '  [' + u.kind + '] ' + u.text).join('\n')));
   }
 
   // Zostawiamy tylko interesujace nas schematy.

@@ -18,32 +18,26 @@
 
 const fs = require('fs');
 const path = require('path');
+const { t, detectLang } = require('./lang');
 
 const ENV_KEYS = ['SUPADRIFT_DB_URL', 'SUPABASE_DB_URL', 'DATABASE_URL'];
 
 // Ksztalty, ktore nigdy nie maja prawa pojawic sie w argumencie.
 const CREDENTIAL_SHAPES = [
-  { re: /^postgres(ql)?:\/\//i, what: 'adres polaczenia do Postgresa' },
-  { re: /^sb_secret_/, what: 'klucz serwisowy Supabase' },
-  { re: /^sbp_/, what: 'token dostepowy Supabase' },
-  { re: /^eyJ[A-Za-z0-9_-]{10,}\./, what: 'token JWT' },
+  { re: /^postgres(ql)?:\/\//i, what: 'credPostgresUrl' },
+  { re: /^sb_secret_/, what: 'credServiceKey' },
+  { re: /^sbp_/, what: 'credAccessToken' },
+  { re: /^eyJ[A-Za-z0-9_-]{10,}\./, what: 'credJwt' },
 ];
 
 /** Zatrzymuje program, jesli ktorykolwiek argument wyglada na poswiadczenie. */
-function refuseCredentialsInArgv(argv) {
+function refuseCredentialsInArgv(argv, lang) {
+  const language = lang || detectLang(argv, process.env);
   for (const raw of argv) {
     const arg = raw.includes('=') ? raw.slice(raw.indexOf('=') + 1) : raw;
     for (const s of CREDENTIAL_SHAPES) {
       if (s.re.test(arg) || s.re.test(raw)) {
-        const err = new Error(
-          'W argumentach wiersza polecen jest ' + s.what + '.\n'
-          + 'supadrift tego nie przyjmuje: argumenty trafiaja do historii powloki,\n'
-          + 'do logu CI i do listy procesow widocznej dla innych uzytkownikow.\n\n'
-          + 'Podaj to zmienna srodowiskowa albo w pliku .env:\n'
-          + '  SUPADRIFT_DB_URL=postgresql://...\n\n'
-          + 'Jesli ten klucz byl juz uzyty w argumencie, uznaj go za ujawniony\n'
-          + 'i wymien go. Wyczysc tez historie powloki.'
-        );
+        const err = new Error(t(language, 'credentialInArgv', t(language, s.what)));
         err.supadriftExit = 2;
         throw err;
       }

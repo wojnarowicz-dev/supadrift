@@ -10,7 +10,9 @@
     "drift",
     "permissions",
     "security",
-    "sql"
+    "sql",
+    "schema-drift",
+    "sarif"
   ],
   "license": "MIT",
   "author": "Aleksander Wojnarowicz",
@@ -40,7 +42,8 @@
     "bin",
     "src",
     "README.md",
-    "README.pl.md"
+    "README.pl.md",
+    "LICENSE"
   ],
   "devDependencies": {
     "ajv": "^8.20.0",

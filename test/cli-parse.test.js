@@ -59,6 +59,6 @@ test('puste wyjscie jest bledem, nie pusta lista', () => {
   // Pusta lista znaczy "baza nie ma nic takiego" i konczy sie raportem CZYSTO.
   // Brak odpowiedzi znaczy "nie wiem". To nie jest to samo i nie moze wygladac
   // tak samo.
-  assert.throws(() => parseRows(''), /nie zwrocilo JSON-a/);
-  assert.throws(() => parseRows('   \n'), /nie zwrocilo JSON-a/);
+  assert.throws(() => parseRows(''), /returned no JSON/);
+  assert.throws(() => parseRows('   \n'), /returned no JSON/);
 });

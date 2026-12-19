@@ -21,15 +21,17 @@ const FORBIDDEN = [
   'refresh', 'lock', 'notify', 'listen', 'security',
 ];
 
-function assertReadOnly(sql) {
+function assertReadOnly(sql, lang) {
+  const { t, detectLang } = require('../lang');
+  const language = lang === 'pl' ? 'pl' : (lang === 'en' ? 'en' : detectLang(process.argv.slice(2), process.env));
   const text = String(sql);
 
   if (!/^\s*select\b/i.test(text)) {
-    throw new Error('supadrift wysyla wylacznie SELECT; odrzucono zapytanie zaczynajace sie inaczej');
+    throw new Error(t(language, 'readOnlySelect'));
   }
   // Jeden srednik na koncu jest w porzadku, wiecej niz jedna instrukcja nie.
   if (/;\s*\S/.test(text)) {
-    throw new Error('supadrift wysyla jedna instrukcje na raz; odrzucono zapytanie z wieloma instrukcjami');
+    throw new Error(t(language, 'readOnlyOne'));
   }
   // Slowa modyfikujace poza literalami i cudzyslowami.
   const stripped = text
@@ -38,7 +40,7 @@ function assertReadOnly(sql) {
   for (const word of FORBIDDEN) {
     const re = new RegExp('(^|[^A-Za-z_])' + word + '([^A-Za-z_]|$)', 'i');
     if (re.test(stripped)) {
-      throw new Error('supadrift nie wysyla zapytan zawierajacych slowo ' + word.toUpperCase());
+      throw new Error(t(language, 'readOnlyWord', word.toUpperCase()));
     }
   }
   return text;

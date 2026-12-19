@@ -18,6 +18,7 @@ const os = require('os');
 const path = require('path');
 const { assertReadOnly } = require('./readonly');
 const { redact, ENV_KEYS } = require('../secrets');
+const { t } = require('../lang');
 
 // Podproces NIE POTRZEBUJE adresu bazy — chodzi wlasnym tokenem CLI. Dziedziczone
 // srodowisko oddaloby haslo obcej binarce, ktora nie ma z nim nic wspolnego,
@@ -51,19 +52,16 @@ function run(args, cwd) {
     if (r.error && r.error.code === 'ENOENT') { last = r; continue; }
     return r;
   }
-  return last || { error: new Error('nie znaleziono programu supabase') };
+  return last || { error: new Error('could not find the supabase program') };
 }
 
 async function open(opts = {}) {
   const workdir = opts.workdir || process.cwd();
+  const lang = opts.lang === 'pl' ? 'pl' : 'en';
 
   const probe = run(['--version'], workdir);
   if (probe.error) {
-    const e = new Error(
-      'Nie znaleziono programu `supabase` w PATH.\n'
-      + 'Zainstaluj Supabase CLI albo wskaz sciezke: SUPADRIFT_SUPABASE_BIN=...\n'
-      + 'Alternatywa bez CLI: ustaw SUPADRIFT_DB_URL i uruchom bez --via-cli.'
-    );
+    const e = new Error(t(lang, 'supabaseMissing'));
     e.supadriftExit = 2;
     throw e;
   }
@@ -81,12 +79,10 @@ async function open(opts = {}) {
         const r = run(['db', 'query', '--linked', '--output', 'json', '-f', tmp], workdir);
         if (r.error) throw new Error(redact(String(r.error.message)));
         if (r.status !== 0) {
-          throw new Error(
-            'supabase db query zakonczylo sie kodem ' + r.status + '\n'
-            + redact(String(r.stderr || r.stdout || '').trim())
-          );
+          throw new Error(t(lang, 'supabaseQueryFailed', r.status,
+            redact(String(r.stderr || r.stdout || '').trim())));
         }
-        return parseRows(String(r.stdout || ''));
+        return parseRows(String(r.stdout || ''), lang);
       } finally {
         try { fs.rmSync(path.dirname(tmp), { recursive: true, force: true }); } catch { /* nic */ }
       }
@@ -95,7 +91,8 @@ async function open(opts = {}) {
   };
 }
 
-function parseRows(stdout) {
+function parseRows(stdout, lang) {
+  const language = lang === 'pl' ? 'pl' : 'en';
   // Wczesniejszy z '{' i '['. CLI zwraca dzis obiekt {boundary, rows, warning},
   // ale ma tez ksztalt golej tablicy wierszy. Szukanie samego '{' przeskakiwalo
   // nawias otwierajacy tablicy i wchodzilo w srodek pierwszego wiersza —
@@ -105,16 +102,16 @@ function parseRows(stdout) {
   const start = brace === -1 ? bracket
     : bracket === -1 ? brace
       : Math.min(brace, bracket);
-  if (start === -1) throw new Error('supabase db query nie zwrocilo JSON-a');
+  if (start === -1) throw new Error(t(language, 'supabaseNoJson'));
   let payload;
   try {
     payload = JSON.parse(stdout.slice(start));
   } catch (e) {
-    throw new Error('nie udalo sie odczytac odpowiedzi supabase db query: ' + e.message);
+    throw new Error(t(language, 'supabaseBadJson', e.message));
   }
   if (Array.isArray(payload)) return payload;
   if (Array.isArray(payload.rows)) return payload.rows;
-  throw new Error('odpowiedz supabase db query nie zawiera wierszy');
+  throw new Error(t(language, 'supabaseNoRows'));
 }
 
 /** Zgaduje katalog projektu Supabase na podstawie sciezki do migracji. */
