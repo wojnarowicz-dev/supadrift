@@ -6,6 +6,8 @@
 
 **supadrift porównuje uprawnienia, które opisują Twoje migracje SQL, z uprawnieniami faktycznie obowiązującymi w bazie Supabase.**
 
+supadrift jest niezależnym narzędziem i nie jest powiązany z Supabase ani przez niego wspierany.
+
 To narzędzie tylko do odczytu: `grant` i `revoke` na funkcjach, polityki RLS, `search_path` w funkcjach `SECURITY DEFINER` oraz nadania na tabelach i kolumnach. Historia wydań jest w [CHANGELOG.md](CHANGELOG.md).
 
 ## Szybki start
@@ -659,7 +661,7 @@ zgodna i obie były w błędzie. Rozjazd wynosi tam **zero**, a kontrola zamiaru
 i tak mówi `martwa: w obu`. Ten scenariusz jest zapięty w
 `test/intent.test.js` jako pierwszy test i chodzi bez bazy.
 
-Wszystkie przebiegi: `npm test` — 191 testów, bez połączenia z czymkolwiek.
+Wszystkie przebiegi: `npm test` — 195 testów, bez połączenia z czymkolwiek.
 
 ## Sześć wyzwalaczy, których nie było w atrapie
 

@@ -43,6 +43,7 @@
     "src",
     "README.md",
     "README.pl.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "devDependencies": {

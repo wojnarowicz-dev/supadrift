@@ -10,6 +10,7 @@ CLI and documentation polish. The package version is unchanged.
 * `--help` and CLI error messages default to English. Polish is available with `--lang pl`, or when `LANG=pl*` and `--lang` is not passed. Polish help and errors now use diacritics.
 * Unknown options and unexpected positional arguments report a clear English message by default (`unexpected positional argument: (content omitted)`). The argument value is still never echoed.
 * An invalid `--lang` value is not printed. SARIF path warnings and read-only driver errors follow the same language as the rest of the CLI. Library calls that omit a language stay in English, so tests do not depend on the host locale.
+* `--version` is handled after argument parsing, so `--only -v` is a filter value and `--version --bogus` still reports the unknown option. Locale detection follows POSIX order (`LC_ALL`, then `LC_MESSAGES`, then `LANG`), and the last `--lang` flag wins.
 
 ## 0.2.1
 

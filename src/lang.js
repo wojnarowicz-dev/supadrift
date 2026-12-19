@@ -1,31 +1,36 @@
 'use strict';
 
-// CLI language: English by default, Polish via --lang pl or LANG=pl*.
+// CLI language: English by default, Polish via --lang pl or a pl* locale.
+// Locale precedence is POSIX: LC_ALL, then LC_MESSAGES, then LANG.
+// When --lang is repeated, the last flag wins, matching parseArgs.
 //
 // Help is the first screen a visitor reads. It used to be Polish-only, without
 // diacritics, while the README and the repository description were English.
 // Report text stays as it is; this module covers --help and CLI error messages.
 
 function langFromArgv(argv) {
+  let found = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--lang') {
       const v = argv[i + 1];
-      if (v === undefined || String(v).startsWith('-')) return { missing: true };
-      return { value: String(v).toLowerCase() };
-    }
-    if (a.startsWith('--lang=')) {
-      return { value: a.slice('--lang='.length).toLowerCase() };
+      if (v === undefined || String(v).startsWith('-')) found = { missing: true };
+      else {
+        found = { value: String(v).toLowerCase() };
+        i += 1;
+      }
+    } else if (a.startsWith('--lang=')) {
+      found = { value: a.slice('--lang='.length).toLowerCase() };
     }
   }
-  return null;
+  return found;
 }
 
 function detectLang(argv, env) {
   const fromArg = langFromArgv(argv || []);
   if (fromArg && fromArg.value) return fromArg.value === 'pl' ? 'pl' : 'en';
   if (fromArg && fromArg.missing) return 'en';
-  const locale = String((env && (env.LANG || env.LC_ALL || env.LC_MESSAGES)) || '');
+  const locale = String((env && (env.LC_ALL || env.LC_MESSAGES || env.LANG)) || '');
   return /^pl/i.test(locale) ? 'pl' : 'en';
 }
 

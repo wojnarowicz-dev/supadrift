@@ -65,15 +65,44 @@ test('--lang pl --help is Polish with diacritics and exits 0', () => {
 });
 
 test('LANG=pl selects Polish help when --lang is absent', () => {
-  const r = run(['--help'], { LANG: 'pl_PL.UTF-8' });
+  const r = run(['--help'], { LANG: 'pl_PL.UTF-8', LC_ALL: '', LC_MESSAGES: '' });
   assert.equal(r.status, 0);
   assert.match(r.stdout || '', /porównuje migracje SQL/);
 });
 
 test('--lang en overrides LANG=pl', () => {
-  const r = run(['--lang', 'en', '--help'], { LANG: 'pl_PL.UTF-8' });
+  const r = run(['--lang', 'en', '--help'], { LANG: 'pl_PL.UTF-8', LC_ALL: '', LC_MESSAGES: '' });
   assert.equal(r.status, 0);
   assert.match(r.stdout || '', /compares SQL migrations on disk/);
+});
+
+test('LC_ALL=C overrides LANG=pl_PL.UTF-8 for --help', () => {
+  const r = run(['--help'], { LANG: 'pl_PL.UTF-8', LC_ALL: 'C', LC_MESSAGES: 'pl_PL.UTF-8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout || '', /compares SQL migrations on disk/);
+  assert.doesNotMatch(r.stdout || '', /porównuje migracje SQL/);
+});
+
+test('the last --lang flag wins', () => {
+  const r = run(['--lang', 'en', '--lang', 'pl', '--help']);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout || '', /porównuje migracje SQL/);
+  assert.doesNotMatch(r.stdout || '', /compares SQL migrations on disk/);
+});
+
+test('--only -v is not treated as --version', () => {
+  const r = run(['--only', '-v']);
+  const out = (r.stdout || '') + (r.stderr || '');
+  assert.notEqual(r.status, 0);
+  assert.notEqual((r.stdout || '').trim(), pkg.version);
+  assert.doesNotMatch(out, new RegExp('^' + pkg.version.replace(/\./g, '\\.') + '$', 'm'));
+});
+
+test('--version --bogus does not ignore the unknown option', () => {
+  const r = run(['--version', '--bogus']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr || '', /unknown option: --bogus/);
+  assert.notEqual((r.stdout || '').trim(), pkg.version);
 });
 
 test('unknown option exits 2 with an English message by default', () => {

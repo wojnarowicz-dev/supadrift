@@ -218,15 +218,14 @@ async function main() {
     throw exitError(badLang === '' ? t(lang, 'langNeedsValue') : t(lang, 'langUnknown'), 2);
   }
 
-  if (argv.includes('--version') || argv.includes('-v')) {
+  const o = parseArgs(argv, lang);
+  lastOptions = o;
+  if (o.help) { process.stdout.write(helpText(lang) + '\n'); return 0; }
+  if (o.version) {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
     process.stdout.write(pkg.version + '\n');
     return 0;
   }
-
-  const o = parseArgs(argv, lang);
-  lastOptions = o;
-  if (o.help) { process.stdout.write(helpText(lang) + '\n'); return 0; }
 
   o.migrationsDir = resolveMigrationsDir(o.migrationsDir, lang);
   o.configFile = loadConfig(o, lang);

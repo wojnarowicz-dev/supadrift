@@ -6,6 +6,8 @@
 
 **supadrift compares the permissions your SQL migrations describe with the permissions actually in force in a Supabase database.**
 
+supadrift is an independent tool and is not affiliated with or endorsed by Supabase.
+
 It is a read-only CLI for `GRANT` and `REVOKE` on functions, RLS policies, `search_path` on `SECURITY DEFINER` functions, and grants at table and column level. Release notes live in [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
@@ -687,7 +689,7 @@ agreed with the migration and both were wrong. Drift there is **zero**, and the
 intent check still says `dead: in both`. That scenario is the first test in
 `test/intent.test.js` and runs without a database.
 
-All of it: `npm test` — 191 tests, no connection to anything.
+All of it: `npm test` — 195 tests, no connection to anything.
 
 ## The six triggers that were not in the mock
 
