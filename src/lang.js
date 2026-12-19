@@ -2,28 +2,48 @@
 
 // CLI language: English by default, Polish via --lang pl or a pl* locale.
 // Locale precedence is POSIX: LC_ALL, then LC_MESSAGES, then LANG.
-// When --lang is repeated, the last flag wins, matching parseArgs.
+// When --lang is repeated, the last valid flag wins, matching parseArgs.
+// Every --lang occurrence is checked: a missing value, a value that starts
+// with '-', or a value other than en/pl is rejected even if a later --lang
+// is valid. parseArgs reads the same tokens through readLangFlag.
 //
 // Help is the first screen a visitor reads. It used to be Polish-only, without
 // diacritics, while the README and the repository description were English.
 // Report text stays as it is; this module covers --help and CLI error messages.
 
+function readLangFlag(argv, i) {
+  const a = argv[i];
+  if (a === '--lang') {
+    const v = argv[i + 1];
+    if (v === undefined || String(v).startsWith('-')) {
+      return { missing: true, nextIndex: i };
+    }
+    return { value: String(v).toLowerCase(), nextIndex: i + 1 };
+  }
+  if (typeof a === 'string' && a.startsWith('--lang=')) {
+    const raw = a.slice('--lang='.length);
+    if (raw === '') return { missing: true, nextIndex: i };
+    return { value: String(raw).toLowerCase(), nextIndex: i };
+  }
+  return null;
+}
+
 function langFromArgv(argv) {
   let found = null;
+  let problem = null;
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--lang') {
-      const v = argv[i + 1];
-      if (v === undefined || String(v).startsWith('-')) found = { missing: true };
-      else {
-        found = { value: String(v).toLowerCase() };
-        i += 1;
-      }
-    } else if (a.startsWith('--lang=')) {
-      found = { value: a.slice('--lang='.length).toLowerCase() };
+    const got = readLangFlag(argv, i);
+    if (!got) continue;
+    i = got.nextIndex;
+    if (got.missing) {
+      if (!problem) problem = { missing: true };
+    } else if (got.value !== 'en' && got.value !== 'pl') {
+      if (!problem) problem = { value: got.value };
+    } else {
+      found = { value: got.value };
     }
   }
-  return found;
+  return problem || found;
 }
 
 function detectLang(argv, env) {
@@ -453,4 +473,4 @@ function helpText(lang) {
   ].join('\n');
 }
 
-module.exports = { detectLang, invalidLang, langFromArgv, t, helpText, messages: S };
+module.exports = { detectLang, invalidLang, langFromArgv, readLangFlag, t, helpText, messages: S };

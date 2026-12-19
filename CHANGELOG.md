@@ -11,6 +11,7 @@ CLI and documentation polish. The package version is unchanged.
 * Unknown options and unexpected positional arguments report a clear English message by default (`unexpected positional argument: (content omitted)`). The argument value is still never echoed.
 * An invalid `--lang` value is not printed. SARIF path warnings and read-only driver errors follow the same language as the rest of the CLI. Library calls that omit a language stay in English, so tests do not depend on the host locale.
 * `--version` is handled after argument parsing, so `--only -v` is a filter value and `--version --bogus` still reports the unknown option. Locale detection follows POSIX order (`LC_ALL`, then `LC_MESSAGES`, then `LANG`), and the last `--lang` flag wins.
+* Every `--lang` occurrence is validated. A missing value, a value that starts with `-`, or an invalid value exits `2` even when a later `--lang` is valid, so flags such as `--json`, `--help`, `-v`, and `--via-cli` are no longer swallowed.
 
 ## 0.2.1
 

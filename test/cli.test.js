@@ -150,3 +150,41 @@ test('unexpected positional argument with --lang pl uses Polish diacritics', () 
   assert.ok(!err.includes('stray-arg'));
   assert.doesNotMatch(err, /text pominieta|tresc pominieta/);
 });
+
+function assertRejectedLang(args) {
+  const r = run(args);
+  const out = (r.stdout || '') + (r.stderr || '');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr || '', /option --lang requires a value \(en or pl\)/);
+  assert.doesNotMatch(out, /USAGE|UŻYCIE|porównuje migracje SQL|compares SQL migrations on disk/);
+  assert.notEqual((r.stdout || '').trim(), pkg.version);
+}
+
+test('--lang --json --lang pl --help exits 2 and does not swallow --json', () => {
+  assertRejectedLang(['--lang', '--json', '--lang', 'pl', '--help']);
+});
+
+test('--lang --help --lang pl exits 2 and does not swallow --help', () => {
+  assertRejectedLang(['--lang', '--help', '--lang', 'pl']);
+});
+
+test('--lang -v --lang pl exits 2 and does not swallow -v', () => {
+  assertRejectedLang(['--lang', '-v', '--lang', 'pl']);
+});
+
+test('--lang --via-cli --lang pl exits 2 and does not swallow --via-cli', () => {
+  assertRejectedLang(['--lang', '--via-cli', '--lang', 'pl']);
+});
+
+test('valid repeated --lang en --lang pl --help still exits 0 in Polish', () => {
+  const r = run(['--lang', 'en', '--lang', 'pl', '--help']);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout || '', /porównuje migracje SQL/);
+  assert.doesNotMatch(r.stdout || '', /compares SQL migrations on disk/);
+});
+
+test('--lang=en --help still exits 0 in English', () => {
+  const r = run(['--lang=en', '--help']);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout || '', /compares SQL migrations on disk/);
+});
