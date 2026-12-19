@@ -228,7 +228,15 @@ test('file, ktory nie jest PEM, tez pada glosno', () => {
   try {
     withoutSslEnv(() => {
       process.env.SUPADRIFT_SSL_CA = file;
-      assert.throws(() => sslFor(ADDRESS), /does not look like a PEM certificate/);
+      const beforeLang = process.env.LANG;
+      process.env.LANG = 'pl_PL.UTF-8';
+      try {
+        assert.throws(() => sslFor(ADDRESS), /does not look like a PEM certificate/);
+        assert.throws(() => sslFor(ADDRESS, 'pl'), /nie wygląda na certyfikat PEM/);
+      } finally {
+        if (beforeLang === undefined) delete process.env.LANG;
+        else process.env.LANG = beforeLang;
+      }
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

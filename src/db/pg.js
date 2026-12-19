@@ -18,7 +18,7 @@
 
 const { assertReadOnly } = require('./readonly');
 const { registerSecret, describeTarget, redact } = require('../secrets');
-const { t, detectLang } = require('../lang');
+const { t } = require('../lang');
 
 // TLS.
 //
@@ -35,7 +35,7 @@ const { t, detectLang } = require('../lang');
 // deska ratunku: wylacza uwierzytelnienie serwera, wiec polaczenie przestaje
 // bronic przed podstawieniem sie pod baze.
 function sslFor(url, lang) {
-  const language = lang === 'pl' ? 'pl' : (lang === 'en' ? 'en' : detectLang(process.argv.slice(2), process.env));
+  const language = lang === 'pl' ? 'pl' : 'en';
   if (/[?&]sslmode=disable\b/i.test(url)) return false;
 
   const caPath = process.env.SUPADRIFT_SSL_CA;
@@ -104,7 +104,7 @@ async function open(url, opts = {}) {
   return {
     describe: 'polaczenie bezposrednie -> ' + describeTarget(url),
     async query(sql) {
-      assertReadOnly(sql);
+      assertReadOnly(sql, lang);
       await client.query('begin read only');
       try {
         const res = await client.query(sql);

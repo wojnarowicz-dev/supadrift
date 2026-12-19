@@ -216,6 +216,8 @@ function fingerprintOf(ruleId, key) {
  * @returns {{doc:object, warnings:string[], findingCount:number}}
  */
 function buildSarif(ctx, opts) {
+  const { t } = require('./lang');
+  const lang = opts.lang === 'pl' ? 'pl' : 'en';
   const found = collectFindings(ctx);
   const warnings = [];
 
@@ -236,7 +238,7 @@ function buildSarif(ctx, opts) {
     const abs = path.resolve(opts.migrationsDir, file);
     const rel = path.relative(opts.baseDir, abs).split(path.sep).join('/');
     if (rel.startsWith('..')) {
-      warnings.push('sciezka poza katalogiem bazowym, GitHub jej nie dopasuje: ' + rel);
+      warnings.push(t(lang, 'sarifPathOutside', rel));
     }
     return rel;
   };

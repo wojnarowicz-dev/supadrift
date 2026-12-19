@@ -69,7 +69,7 @@ async function open(opts = {}) {
   return {
     describe: 'Supabase CLI (--linked), katalog projektu: ' + workdir,
     async query(sql) {
-      assertReadOnly(sql);
+      assertReadOnly(sql, lang);
       const tmp = path.join(
         fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-')),
         'query.sql'

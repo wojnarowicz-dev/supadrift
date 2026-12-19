@@ -236,6 +236,8 @@ test('bramka odrzuca wszystko, co nie jest pojedynczym SELECT-em', () => {
   ];
   for (const sql of bad) assert.throws(() => assertReadOnly(sql), undefined, sql);
   assert.doesNotThrow(() => assertReadOnly('select 1 from pg_catalog.pg_proc'));
+  assert.throws(() => assertReadOnly('delete from t', 'pl'), /wysyła wyłącznie SELECT/);
+  assert.throws(() => assertReadOnly('delete from t'), /sends only SELECT/);
 });
 
 test('poswiadczenie w argumencie zatrzymuje program', () => {

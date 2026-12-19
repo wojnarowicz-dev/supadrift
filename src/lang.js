@@ -55,8 +55,12 @@ const S = {
     pl: 'opcja --lang wymaga wartości (en albo pl)',
   },
   langUnknown: {
-    en: 'unknown language: {0} (supported: en, pl)',
-    pl: 'nieznany język: {0} (obsługiwane: en, pl)',
+    en: 'unknown language (supported: en, pl)',
+    pl: 'nieznany język (obsługiwane: en, pl)',
+  },
+  sarifPathOutside: {
+    en: 'path is outside the base directory, GitHub will not match it: {0}',
+    pl: 'ścieżka poza katalogiem bazowym, GitHub jej nie dopasuje: {0}',
   },
   configUnreadable: {
     en: 'could not read {0}',

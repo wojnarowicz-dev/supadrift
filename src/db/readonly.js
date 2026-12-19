@@ -22,8 +22,8 @@ const FORBIDDEN = [
 ];
 
 function assertReadOnly(sql, lang) {
-  const { t, detectLang } = require('../lang');
-  const language = lang === 'pl' ? 'pl' : (lang === 'en' ? 'en' : detectLang(process.argv.slice(2), process.env));
+  const { t } = require('../lang');
+  const language = lang === 'pl' ? 'pl' : 'en';
   const text = String(sql);
 
   if (!/^\s*select\b/i.test(text)) {

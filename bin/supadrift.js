@@ -215,7 +215,7 @@ async function main() {
 
   const badLang = invalidLang(argv);
   if (badLang !== null) {
-    throw exitError(badLang === '' ? t(lang, 'langNeedsValue') : t(lang, 'langUnknown', badLang), 2);
+    throw exitError(badLang === '' ? t(lang, 'langNeedsValue') : t(lang, 'langUnknown'), 2);
   }
 
   if (argv.includes('--version') || argv.includes('-v')) {
@@ -427,6 +427,7 @@ async function main() {
       baseDir: path.resolve(o.sarifBase || process.cwd()),
       migrationsDir: o.migrationsDir,
       version: pkg.version,
+      lang,
     });
     fs.writeFileSync(path.resolve(o.sarifFile), secrets.redact(JSON.stringify(doc, null, 2)), "utf8");
     if (!o.json) {

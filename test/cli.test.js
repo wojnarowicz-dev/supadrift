@@ -100,6 +100,19 @@ test('unexpected positional argument exits 2 and does not echo the value', () =>
   assert.ok(!out.includes(secret), 'a positional argument must not be echoed');
 });
 
+test('an invalid --lang value is not echoed', () => {
+  const secret = 'PLAINTEXT_LANG_SECRET_9f3a';
+  const r = run(['--lang', secret]);
+  assert.equal(r.status, 2);
+  const out = (r.stdout || '') + (r.stderr || '');
+  assert.match(out, /unknown language \(supported: en, pl\)/);
+  assert.ok(!out.includes(secret), 'an invalid --lang value must not be echoed');
+  const eq = run(['--lang=' + secret]);
+  const eqOut = (eq.stdout || '') + (eq.stderr || '');
+  assert.equal(eq.status, 2);
+  assert.ok(!eqOut.includes(secret), 'an invalid --lang= value must not be echoed');
+});
+
 test('unexpected positional argument with --lang pl uses Polish diacritics', () => {
   const r = run(['--lang', 'pl', 'stray-arg']);
   assert.equal(r.status, 2);
