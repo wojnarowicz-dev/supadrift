@@ -22,7 +22,7 @@ Node 18 or newer. `--via-cli` reads a project already linked in the Supabase CLI
 
 `--help` lists every flag. Exit code `2` means the tool could not check, which is not the same as a clean run.
 
-![supadrift catching permission drift in a dark terminal](docs/demo.svg)
+![supadrift catching permission drift in a dark terminal](https://raw.githubusercontent.com/wojnarowicz-dev/supadrift/main/docs/demo.svg)
 
 ```
 $ npx supadrift --via-cli --migrations supabase/migrations
@@ -101,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: wojnarowicz-dev/supadrift@main
+      - uses: wojnarowicz-dev/supadrift@v0.3.0
         with:
           path: supabase/migrations
           mode: rls

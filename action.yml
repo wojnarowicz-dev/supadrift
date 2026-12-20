@@ -45,7 +45,7 @@ runs:
       shell: bash
       run: |
         if [ ! -d "${{ github.action_path }}/node_modules" ]; then
-          npm ci --omit=dev --prefix "${{ github.action_path }}"
+          npm ci --omit=dev --ignore-scripts --prefix "${{ github.action_path }}"
         fi
 
     - name: Run supadrift

@@ -2,9 +2,9 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## 0.3.0 — 2026-12-20
 
-CLI and documentation polish. The package version is unchanged.
+CLI and documentation polish.
 
 * The drift report and the repair migration default to English (`IN BOTH, BUT DIFFERENT`, `NO CALLABLE ROLE`, `CLEAN.`). Polish remains available with `--lang pl`, or when `LANG=pl*` and `--lang` is not passed. English output also translates unset `search_path` (`(not set)`), empty grants (`(none)`), and trigger field labels (`timing`, `level`).
 * The README is a short landing page. Deep documentation lives in `docs/reference.md`. `docs/demo.svg` shows a real English finding from a generic notes example.
