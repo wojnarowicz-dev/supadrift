@@ -131,6 +131,10 @@ function writePredicates(cmd, pol) {
   const hasCheck = predicatePresent(pol.check, pol.checkRaw);
   const usingTrueExpr = isAlwaysTrueExpr(pol.using || pol.usingRaw);
   const checkTrueExpr = isAlwaysTrueExpr(pol.check || pol.checkRaw);
+  // CREATE POLICY defaults an omitted applicable clause to true. ALTER POLICY
+  // leaves an omitted clause unchanged, so a policy whose CREATE was never
+  // seen cannot treat a missing clause as true.
+  const omittedDefaultsToTrue = pol.declared !== false;
   const out = {
     usingTrue: false,
     checkTrue: false,
@@ -141,8 +145,10 @@ function writePredicates(cmd, pol) {
   if (cmd === 'insert') {
     // INSERT policies use WITH CHECK only. An omitted WITH CHECK defaults to true.
     if (!hasCheck) {
-      out.checkTrue = true;
-      out.checkOmitted = true;
+      if (omittedDefaultsToTrue) {
+        out.checkTrue = true;
+        out.checkOmitted = true;
+      }
     } else {
       out.checkTrue = checkTrueExpr;
     }
@@ -151,8 +157,10 @@ function writePredicates(cmd, pol) {
 
   if (cmd === 'delete') {
     if (!hasUsing) {
-      out.usingTrue = true;
-      out.usingOmitted = true;
+      if (omittedDefaultsToTrue) {
+        out.usingTrue = true;
+        out.usingOmitted = true;
+      }
     } else {
       out.usingTrue = usingTrueExpr;
     }
@@ -162,14 +170,22 @@ function writePredicates(cmd, pol) {
   // UPDATE and ALL use USING for existing rows. WITH CHECK defaults to USING
   // when omitted, and to true when both clauses are omitted.
   if (!hasUsing) {
-    out.usingTrue = true;
-    out.usingOmitted = true;
+    if (omittedDefaultsToTrue) {
+      out.usingTrue = true;
+      out.usingOmitted = true;
+    }
   } else {
     out.usingTrue = usingTrueExpr;
   }
   if (!hasCheck) {
-    out.checkTrue = !hasUsing ? true : usingTrueExpr;
-    out.checkOmitted = !hasUsing;
+    if (!hasUsing) {
+      if (omittedDefaultsToTrue) {
+        out.checkTrue = true;
+        out.checkOmitted = true;
+      }
+    } else {
+      out.checkTrue = usingTrueExpr;
+    }
   } else {
     out.checkTrue = checkTrueExpr;
   }

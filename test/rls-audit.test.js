@@ -386,3 +386,67 @@ test('RLS audit: zero-policy findings point at later ENABLE RLS or DROP POLICY',
   assert.equal(gone.line, 1);
   fs.rmSync(dropped, { recursive: true, force: true });
 });
+
+test('RLS audit: DROP POLICY IF EXISTS of a missing policy does not move the zero-policy location', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_create.sql': [
+      'CREATE TABLE public.locked (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.locked ENABLE ROW LEVEL SECURITY;',
+    ].join('\n'),
+    '20260102000000_noop.sql': [
+      'DROP POLICY IF EXISTS "missing" ON public.locked;',
+    ].join('\n'),
+  });
+
+  const audit = auditRlsMigrations(dir);
+  const finding = audit.findings.find((f) => f.ruleId === 'supadrift/rls-no-policies');
+  assert.ok(finding, JSON.stringify(audit.findings, null, 2));
+  assert.equal(finding.file, '20260101000000_create.sql');
+  assert.equal(finding.line, 2);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('RLS audit: ALTER POLICY without CREATE does not treat omitted clauses as true', () => {
+  const roleOnly = makeTempMigrations({
+    '20260101000000_alter.sql': [
+      'CREATE TABLE public.docs (id uuid PRIMARY KEY, owner uuid);',
+      'ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;',
+      'ALTER POLICY "docs_update" ON public.docs TO authenticated;',
+    ].join('\n'),
+  });
+  const roleAudit = auditRlsMigrations(roleOnly);
+  assert.equal(
+    roleAudit.findings.filter((f) => f.ruleId === 'supadrift/rls-permissive-write').length,
+    0,
+    JSON.stringify(roleAudit.findings, null, 2)
+  );
+  fs.rmSync(roleOnly, { recursive: true, force: true });
+
+  const checkOnly = makeTempMigrations({
+    '20260101000000_alter.sql': [
+      'CREATE TABLE public.docs (id uuid PRIMARY KEY, owner uuid);',
+      'ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;',
+      'ALTER POLICY "docs_update" ON public.docs WITH CHECK (auth.uid() = owner);',
+    ].join('\n'),
+  });
+  const checkAudit = auditRlsMigrations(checkOnly);
+  assert.equal(
+    checkAudit.findings.filter((f) => f.ruleId === 'supadrift/rls-permissive-write').length,
+    0,
+    JSON.stringify(checkAudit.findings, null, 2)
+  );
+  fs.rmSync(checkOnly, { recursive: true, force: true });
+
+  const explicitTrue = makeTempMigrations({
+    '20260101000000_alter.sql': [
+      'CREATE TABLE public.docs (id uuid PRIMARY KEY, owner uuid);',
+      'ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;',
+      'ALTER POLICY "docs_update" ON public.docs USING (true);',
+    ].join('\n'),
+  });
+  const trueAudit = auditRlsMigrations(explicitTrue);
+  const perm = trueAudit.findings.filter((f) => f.ruleId === 'supadrift/rls-permissive-write');
+  assert.equal(perm.length, 1, JSON.stringify(trueAudit.findings, null, 2));
+  fs.rmSync(explicitTrue, { recursive: true, force: true });
+});

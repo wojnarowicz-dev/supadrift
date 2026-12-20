@@ -607,8 +607,11 @@ function onDropPolicy(st, ctx, i) {
   i++;
   const qn = readQualifiedName(t, i);
   if (!qn) return;
-  ctx.policies.delete(policyKey(qn.schema || 'public', qn.name, name));
-  markTablePolicyChange(ctx, qn.schema || 'public', qn.name, st);
+  const key = policyKey(qn.schema || 'public', qn.name, name);
+  const existed = ctx.policies.has(key);
+  ctx.policies.delete(key);
+  // DROP POLICY IF EXISTS of an absent policy does not change table state.
+  if (existed) markTablePolicyChange(ctx, qn.schema || 'public', qn.name, st);
 }
 
 function markTablePolicyChange(ctx, schema, table, st) {
