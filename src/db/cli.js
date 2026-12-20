@@ -67,7 +67,9 @@ async function open(opts = {}) {
   }
 
   return {
-    describe: 'Supabase CLI (--linked), katalog projektu: ' + workdir,
+    describe: (lang === 'pl'
+      ? 'Supabase CLI (--linked), katalog projektu: '
+      : 'Supabase CLI (--linked), project directory: ') + workdir,
     async query(sql) {
       assertReadOnly(sql, lang);
       const tmp = path.join(

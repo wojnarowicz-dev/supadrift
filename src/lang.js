@@ -9,7 +9,8 @@
 //
 // Help is the first screen a visitor reads. It used to be Polish-only, without
 // diacritics, while the README and the repository description were English.
-// Report text stays as it is; this module covers --help and CLI error messages.
+// This module covers --help and CLI error messages. The drift report in
+// src/report.js follows the same language.
 
 function readLangFlag(argv, i) {
   const a = argv[i];
@@ -394,7 +395,7 @@ function helpText(lang) {
       '  --mcp                   uruchom serwer MCP na stdio (także: supadrift mcp)',
       '  --json                  wynik jako JSON',
       '  --env-file <plik>       skąd czytać .env (domyślnie ./.env)',
-      '  --lang <en|pl>          język pomocy i komunikatów CLI',
+      '  --lang <en|pl>          język pomocy, komunikatów CLI i raportu',
       '  -h, --help              ta pomoc',
       '  -v, --version           wypisz wersję i zakończ',
       '',
@@ -467,7 +468,7 @@ function helpText(lang) {
     '  --mcp                   start MCP stdio server (alias: supadrift mcp)',
     '  --json                  output as JSON',
     '  --env-file <file>       where to read .env from (default ./.env)',
-    '  --lang <en|pl>          language of help and CLI messages',
+    '  --lang <en|pl>          language of help, CLI messages, and the report',
     '  -h, --help              this help',
     '  -v, --version           print the version and exit',
     '',

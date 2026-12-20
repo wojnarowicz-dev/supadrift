@@ -20,9 +20,9 @@ Node 18 albo nowszy, uruchamiane z katalogu projektu Supabase zalinkowanego
 w Supabase CLI — ta droga nie wymaga żadnego hasła. Bez CLI adres bazy wkładasz
 do `SUPADRIFT_DB_URL` albo do `.env`; nigdy nie przyjmujemy go argumentem, bo
 argumenty trafiają do historii powłoki. supadrift wyłącznie czyta.
-`--help` i komunikaty CLI są domyślnie po angielsku; `--lang pl` przełącza je na polski.
+Raport, `--help` i komunikaty CLI są domyślnie po angielsku; `--lang pl` przełącza je na polski.
 
-Prawdziwe zgłoszenie ze scenariusza znanej odpowiedzi:
+Prawdziwe zgłoszenie ze scenariusza znanej odpowiedzi (`--lang pl`):
 
 ```
 JEST W OBU, ALE INACZEJ  (1)
@@ -620,9 +620,7 @@ porównywać dwa.
 ## Znana odpowiedź
 
 Narzędzie powstało z konkretnego błędu i ten błąd jest jego testem odniesienia.
-Nazwy poniżej są zneutralizowane; **fixtures w `test/` używają prawdziwych nazw
-z prywatnego projektu autora i uruchamiają się tylko tam** — dlatego zostały
-takie, jakie są. Kształt sprawdzenia jest identyczny.
+Nazwy poniżej są zneutralizowane. Kształt sprawdzenia jest identyczny.
 
 Stan **sprzed** naprawy (`--as-of` udaje, że późniejszych migracji jeszcze nie
 ma):
@@ -661,7 +659,7 @@ zgodna i obie były w błędzie. Rozjazd wynosi tam **zero**, a kontrola zamiaru
 i tak mówi `martwa: w obu`. Ten scenariusz jest zapięty w
 `test/intent.test.js` jako pierwszy test i chodzi bez bazy.
 
-Wszystkie przebiegi: `npm test` — 225 testów, bez połączenia z czymkolwiek.
+Wszystkie przebiegi: `npm test` — 231 testów, bez połączenia z czymkolwiek.
 
 ## Sześć wyzwalaczy, których nie było w atrapie
 
@@ -714,9 +712,8 @@ NA bazie. Nie zamiast testów offline — te złapały usterki, których żywy p
 by nie pokazał — tylko dodatkowo, i zanim komukolwiek powie się, że wynik coś
 znaczy.
 
-To także powód, dla którego zestaw znanych odpowiedzi używa prawdziwych nazw
-z prywatnego projektu i uruchamia się tylko tam. Test, który chodzi wszędzie,
-sprawdza wyłącznie to, co jego autor sobie wyobraził.
+Test, który chodzi wszędzie, sprawdza wyłącznie to, co jego autor sobie
+wyobraził. Dlatego weryfikacja na żywej bazie pozostaje konieczna.
 
 ## Bramka, która przechodziła, nie sprawdzając nic
 

@@ -28,7 +28,7 @@ const ROOT = path.join(__dirname, '..');
 const BIN = path.join(ROOT, 'bin', 'supadrift.js');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
-const PAGES = ['README.md', 'README.pl.md']
+const PAGES = ['README.md', 'README.pl.md', 'docs/reference.md']
   .filter((f) => fs.existsSync(path.join(ROOT, f)));
 
 // `npx <nazwa>` — nazwa pakietu i to, co po niej stoi.
@@ -63,6 +63,15 @@ test('npx na stronie nazywa TEN pakiet', () => {
       assert.equal(l.pkg.replace(/@.*$/, ''), pkg.name,
         page + ': strona mowi "npx ' + l.pkg + '", a pakiet nazywa sie ' + pkg.name);
     }
+  }
+});
+
+test('published pages stay isolated from private identifiers', () => {
+  const pages = ['README.md', 'README.pl.md', 'docs/reference.md', 'docs/demo.svg', 'CHANGELOG.md'];
+  for (const page of pages) {
+    const text = fs.readFileSync(path.join(ROOT, page), 'utf8');
+    assert.doesNotMatch(text, /@gmail\.com/i, page + ': email address');
+    assert.doesNotMatch(text, /private project|prywatnego projektu/i, page + ': private project mention');
   }
 });
 
