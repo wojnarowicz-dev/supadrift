@@ -1,6 +1,8 @@
 # Publish to npm from a GitHub Release using Trusted Publishing (OIDC).
 # No npm token is stored. Configure the trusted publisher on npmjs.com for
 # this repository and the workflow filename release.yml.
+# Do not set registry-url on setup-node: without NODE_AUTH_TOKEN that writes a
+# placeholder _authToken and breaks the OIDC exchange.
 
 name: release
 
@@ -14,17 +16,34 @@ permissions:
 
 jobs:
   publish:
+    if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Ensure npm >= 11.5.1
-        run: npm install -g npm@latest
+        run: |
+          npm install -g npm@latest
+          npm_version="$(npm --version)"
+          echo "npm ${npm_version}"
+          node -e '
+            const current = process.argv[1].split(".").map(Number);
+            const required = [11, 5, 1];
+            for (let i = 0; i < required.length; i++) {
+              const got = current[i] || 0;
+              if (got > required[i]) process.exit(0);
+              if (got < required[i]) {
+                console.error("npm " + process.argv[1] + " is below required 11.5.1");
+                process.exit(1);
+              }
+            }
+          ' "$npm_version"
 
       - name: Install
         run: npm ci --ignore-scripts
