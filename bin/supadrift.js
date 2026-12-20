@@ -31,6 +31,8 @@ const { checkSecurityDefiner } = require('../src/secdef');
 const { compareTableGrants } = require('../src/tablegrants');
 const { renderReport, renderFix } = require('../src/report');
 const { buildSarif } = require('../src/sarif');
+const { auditRlsMigrations, buildRlsSarif, renderRlsReport } = require('../src/rls-audit');
+const { startMcpServer } = require('../src/mcp');
 
 function parseArgs(argv, lang) {
   const o = {
@@ -59,6 +61,9 @@ function parseArgs(argv, lang) {
     fixFile: null,
     showFix: true,
     json: false,
+    format: null,
+    rls: false,
+    mcp: false,
     envFile: null,
     help: false,
     lang: lang || 'en',
@@ -107,6 +112,20 @@ function parseArgs(argv, lang) {
       case '--fix': o.fixFile = need(); break;
       case '--no-fix': o.showFix = false; break;
       case '--json': o.json = true; break;
+      case '--format': {
+        const fmt = need().toLowerCase();
+        if (fmt !== 'text' && fmt !== 'json' && fmt !== 'sarif') {
+          throw exitError('Invalid --format value (supported: text, json, sarif)', 2);
+        }
+        o.format = fmt;
+        if (fmt === 'json') o.json = true;
+        break;
+      }
+      case '--rls': o.rls = true; break;
+      case '--mcp': o.mcp = true; break;
+      case 'mcp':
+        if (i === 0) { o.mcp = true; break; }
+        throw exitError(t(lang, 'unexpectedPositional') + '\n\n' + helpText(lang), 2);
       case '--env-file': o.envFile = need(); break;
       default: {
         // NIE odbijamy tresci nierozpoznanego argumentu. Nierozpoznanym
@@ -235,6 +254,47 @@ async function main() {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
     process.stdout.write(pkg.version + '\n');
     return 0;
+  }
+
+  if (o.mcp) {
+    await new Promise((resolve) => {
+      const rl = startMcpServer(process.stdin, process.stdout);
+      rl.on('close', resolve);
+    });
+    return 0;
+  }
+
+  if (o.rls) {
+    o.migrationsDir = resolveMigrationsDir(o.migrationsDir, lang);
+    o.configFile = loadConfig(o, lang);
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    const audit = auditRlsMigrations(o.migrationsDir, {
+      schemas: o.schemas,
+      asOf: o.asOf,
+      allowNoPolicy: o.allowNoPolicy,
+      allowSearchPath: o.allowSearchPath,
+    });
+    const sarifBuilt = (o.format === 'sarif' || o.sarifFile)
+      ? buildRlsSarif(audit, {
+        baseDir: path.resolve(o.sarifBase || process.cwd()),
+        version: pkg.version,
+      })
+      : null;
+
+    if (o.sarifFile && sarifBuilt) {
+      fs.mkdirSync(path.dirname(path.resolve(o.sarifFile)), { recursive: true });
+      fs.writeFileSync(path.resolve(o.sarifFile), JSON.stringify(sarifBuilt.doc, null, 2) + '\n', 'utf8');
+      for (const w of sarifBuilt.warnings) process.stderr.write('supadrift: ' + w + '\n');
+    }
+
+    if (o.format === 'sarif' && sarifBuilt) {
+      process.stdout.write(JSON.stringify(sarifBuilt.doc, null, 2) + '\n');
+    } else if (o.format === 'json' || o.json) {
+      process.stdout.write(JSON.stringify(audit, null, 2) + '\n');
+    } else {
+      process.stdout.write(renderRlsReport(audit) + '\n');
+    }
+    return audit.findings.length > 0 ? 1 : 0;
   }
 
   o.migrationsDir = resolveMigrationsDir(o.migrationsDir, lang);
@@ -369,6 +429,24 @@ async function main() {
 
   const fixSql = renderFix(ctx);
 
+  if (o.format === 'sarif') {
+    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+    const { doc, warnings } = buildSarif(ctx, {
+      baseDir: path.resolve(o.sarifBase || process.cwd()),
+      migrationsDir: o.migrationsDir,
+      version: pkg.version,
+      lang,
+    });
+    const sarifJson = secrets.redact(JSON.stringify(doc, null, 2)) + '\n';
+    process.stdout.write(sarifJson);
+    if (o.sarifFile) {
+      fs.mkdirSync(path.dirname(path.resolve(o.sarifFile)), { recursive: true });
+      fs.writeFileSync(path.resolve(o.sarifFile), sarifJson, 'utf8');
+    }
+    for (const ostrz of warnings) process.stderr.write('supadrift: ' + ostrz + '\n');
+    return exitCodeFor(summary, { sarif: true });
+  }
+
   if (o.json) {
     process.stdout.write(secrets.redact(JSON.stringify({
       summary,
@@ -438,6 +516,7 @@ async function main() {
       version: pkg.version,
       lang,
     });
+    fs.mkdirSync(path.dirname(path.resolve(o.sarifFile)), { recursive: true });
     fs.writeFileSync(path.resolve(o.sarifFile), secrets.redact(JSON.stringify(doc, null, 2)), "utf8");
     if (!o.json) {
       process.stdout.write(t(lang, 'sarifWritten', path.resolve(o.sarifFile), findingCount) + '\n');
