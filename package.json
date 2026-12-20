@@ -1,6 +1,6 @@
 {
   "name": "supadrift",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Compares the permissions your SQL migrations describe with the permissions actually in force in a Supabase database. Read only.",
   "keywords": [
     "supabase",
@@ -43,6 +43,7 @@
     "src",
     "README.md",
     "README.pl.md",
+    "docs",
     "CHANGELOG.md",
     "LICENSE"
   ],

@@ -102,7 +102,8 @@ async function open(url, opts = {}) {
   await client.query('set session characteristics as transaction read only');
 
   return {
-    describe: 'polaczenie bezposrednie -> ' + describeTarget(url),
+    describe: (lang === 'pl' ? 'polaczenie bezposrednie -> ' : 'direct connection -> ')
+      + describeTarget(url),
     async query(sql) {
       assertReadOnly(sql, lang);
       await client.query('begin read only');

@@ -183,6 +183,7 @@ test('uszkodzony dirWith: code 2 i ani slowa o czystosci', () => {
     const out = (r.stdout || '') + (r.stderr || '');
     assert.equal(r.status, 2, 'code wyjscia ma byc 2');
     assert.ok(!/CZYSTO/.test(out), 'slowo CZYSTO nie ma prawa paść przy nieodczytanym wejsciu');
+    assert.ok(!/\bCLEAN\./.test(out), 'CLEAN. must not appear when input was not read');
     assert.ok(!/rozjazd functionCount\s*:\s*0/.test(out), 'zero rozjazdow tez nie');
     assert.match(out, /niedomkniete-cytowanie-dolarowe/);
   } finally {
@@ -204,6 +205,7 @@ test('adres bazy nie do sparsowania: code 2, nie code 0', () => {
     const out = (r.stdout || '') + (r.stderr || '');
     assert.equal(r.status, 2);
     assert.ok(!/CZYSTO/.test(out));
+    assert.ok(!/\bCLEAN\./.test(out));
   } finally {
     fs.rmSync(healthy, { recursive: true, force: true });
   }
@@ -224,6 +226,7 @@ test('uciety supadrift.json: code 2, nie code 0', () => {
     const out = (r.stdout || '') + (r.stderr || '');
     assert.equal(r.status, 2);
     assert.ok(!/CZYSTO/.test(out));
+    assert.ok(!/\bCLEAN\./.test(out));
     assert.match(out, /invalid JSON|JSON error at position/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

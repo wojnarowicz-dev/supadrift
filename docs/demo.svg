@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="612" viewBox="0 0 980 612" role="img" aria-labelledby="title desc">
+  <title id="title">supadrift catching permission drift</title>
+  <desc id="desc">Dark terminal showing npx supadrift reporting EXECUTE drift and a function with no callable role.</desc>
+  <rect width="980" height="612" rx="12" fill="#0d1117"/>
+  <rect x="12" y="12" width="956" height="588" rx="10" fill="#161b22" stroke="#30363d"/>
+  <circle cx="36" cy="34" r="6" fill="#ff5f56"/>
+  <circle cx="56" cy="34" r="6" fill="#ffbd2e"/>
+  <circle cx="76" cy="34" r="6" fill="#27c93f"/>
+  <text x="490" y="38" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">notes-app — npx supadrift</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" xml:space="preserve">
+    <text x="28" y="64" fill="#7ee787">$ npx supadrift --via-cli --migrations supabase/migrations</text>
+    <text x="28" y="84" fill="#e6edf3">supadrift — migration and database drift</text>
+    <text x="28" y="104" fill="#30363d">--------------------------------------------------------------------------</text>
+    <text x="28" y="124" fill="#c9d1d9">migrations : supabase/migrations</text>
+    <text x="28" y="144" fill="#c9d1d9">           1 files, 2 functions, 1 grant / 2 revoke</text>
+    <text x="28" y="164" fill="#c9d1d9">database   : Supabase CLI (--linked), project directory: notes-app</text>
+    <text x="28" y="184" fill="#c9d1d9">           2 functions in schema public</text>
+    <text x="28" y="204" fill="#c9d1d9"></text>
+    <text x="28" y="224" fill="#ff7b72">function drift              : 1</text>
+    <text x="28" y="244" fill="#ff7b72">no callable role            : 1</text>
+    <text x="28" y="264" fill="#c9d1d9"></text>
+    <text x="28" y="284" fill="#ffa657">IN BOTH, BUT DIFFERENT  (1)</text>
+    <text x="28" y="304" fill="#30363d">--------------------------------------------------------------------------</text>
+    <text x="28" y="324" fill="#c9d1d9">  public.restore_note(uuid)</text>
+    <text x="28" y="344" fill="#c9d1d9">      service_role     the database has EXECUTE, the migrations do NOT have this grant</text>
+    <text x="28" y="364" fill="#c9d1d9">      last privilege change in migrations: 20240110120000_notes.sql:21 (revoke public, anon, authenticated)</text>
+    <text x="28" y="384" fill="#c9d1d9"></text>
+    <text x="28" y="404" fill="#ffa657">NO CALLABLE ROLE  (1)</text>
+    <text x="28" y="424" fill="#30363d">--------------------------------------------------------------------------</text>
+    <text x="28" y="444" fill="#c9d1d9">  public.restore_note(uuid)     dead: in migrations</text>
+    <text x="28" y="464" fill="#c9d1d9">      apart from the owner (postgres) nobody holds EXECUTE</text>
+    <text x="28" y="484" fill="#c9d1d9">      revoke without a matching grant: 20240110120000_notes.sql:21 (from public, anon, authenticated)</text>
+    <text x="28" y="504" fill="#c9d1d9">      the missing half of the pair is most likely:</text>
+    <text x="28" y="524" fill="#c9d1d9">        grant execute on function public.restore_note(uuid) to service_role;</text>
+    <text x="28" y="544" fill="#c9d1d9"></text>
+    <text x="28" y="564" fill="#79c0ff">summary: actionable=2  explained=0  notApplicable=0  unreachable=0</text>
+  </g>
+</svg>

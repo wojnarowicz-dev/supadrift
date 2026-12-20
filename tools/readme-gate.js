@@ -33,6 +33,7 @@ const ROOT = args.includes('--root')
   : path.resolve(__dirname, '..');
 
 const EN = path.join(ROOT, 'README.md');
+const REF = path.join(ROOT, 'docs', 'reference.md');
 const PL = path.join(ROOT, 'README.pl.md');
 const BIN = path.join(ROOT, 'bin', 'supadrift.js');
 
@@ -101,12 +102,13 @@ function dirWithMigration(content) {
 // --- 1. odnosniki wzgledne ---------------------------------------------------
 
 function checkLinks() {
-  for (const [label, file] of [['README.md', EN], ['README.pl.md', PL]]) {
+  for (const [label, file] of [['README.md', EN], ['docs/reference.md', REF], ['README.pl.md', PL]]) {
     const text = readFile(file);
+    const dir = path.dirname(file);
     const targets = [...text.matchAll(/\]\(([^)]+)\)/g)]
       .map((m) => m[1])
       .filter((c) => !/^https?:|^#|^mailto:/.test(c));
-    const missingFiles = targets.filter((c) => !fs.existsSync(path.join(ROOT, c.split('#')[0])));
+    const missingFiles = targets.filter((c) => !fs.existsSync(path.join(dir, c.split('#')[0])));
     recordSet(label + ': odnosniki wzgledne', targets.length,
       missingFiles.length === 0,
       missingFiles.length ? 'missing plikow: ' + missingFiles.join(', ') : targets.join(', '));
@@ -128,7 +130,7 @@ function checkTestCount() {
     'przeszlo ' + passed + ', padlo ' + (failedCount || '?'));
 
   for (const [label, file, pattern] of [
-    ['README.md', EN, /(\d+)\s+tests/],
+    ['docs/reference.md', REF, /(\d+)\s+tests/],
     ['README.pl.md', PL, /(\d+)\s+test[oó]w/],
   ]) {
     const t = readFile(file);
@@ -146,7 +148,7 @@ function checkOptions() {
   record('--help konczy sie kodem 0', r.status === 0, 'kod ' + r.status);
   const fromHelp = new Set([...(r.stdout || '').matchAll(/^\s{2}(--[a-z-]+)/gm)].map((m) => m[1]));
 
-  for (const [label, file] of [['README.md', EN], ['README.pl.md', PL]]) {
+  for (const [label, file] of [['docs/reference.md', REF], ['README.pl.md', PL]]) {
     const t = readFile(file);
     const block = codeBlocks(t).find((b) => /^--migrations/m.test(b.content));
     const fromReadme = new Set(block
@@ -185,7 +187,7 @@ function checkExitCodes() {
 
 function checkJsonBlock() {
   const readKeys = ['allowOwnerOnly', 'allowNoPolicy', 'allowSearchPath', 'allowManual', 'ignoreRoles'];
-  for (const [label, file] of [['README.md', EN], ['README.pl.md', PL]]) {
+  for (const [label, file] of [['docs/reference.md', REF], ['README.pl.md', PL]]) {
     const block = codeBlocks(readFile(file)).find((b) => b.lang === 'json' && /allow/.test(b.content));
     if (!block) { record(label + ': block supadrift.json', false, 'nie znaleziono bloku'); continue; }
     let cfg = null;
@@ -290,18 +292,19 @@ function checkFindingExample() {
         expectedInfo: e,
         actualInfo: { functions: a.functions, tables: new Map(), policies: new Map() },
         target: '(bramka)',
-        options: { migrationsDir: dir, schemas: ['public'], asOf: null },
+        options: { migrationsDir: dir, schemas: ['public'], asOf: null, lang: 'en' },
       };
       const report = renderReport(ctx);
+      const reportPl = renderReport({ ...ctx, options: { ...ctx.options, lang: 'pl' } });
 
       // Frazy, ktore README obiecuje w tym miejscu — sprawdzane wobec WYNIKU.
       const expected = [
-        'JEST W OBU, ALE INACZEJ',
+        'IN BOTH, BUT DIFFERENT',
         'public.refund_quota(uuid, text)',
         'service_role',
-        'baza ma EXECUTE, w migracjach tego nadania NIE MA',
+        'the database has EXECUTE, the migrations do NOT have this grant',
         '20240115120000_refund_quota.sql',
-        'NIE MA KTO WOLAC',
+        'NO CALLABLE ROLE',
         'grant execute on function public.refund_quota(uuid, text) to service_role;',
       ];
       const missing = expected.filter((f) => !report.includes(f));
@@ -309,10 +312,33 @@ function checkFindingExample() {
         missing.length === 0,
         missing.length ? 'w wyjsciu brakuje: ' + missing.join(' | ') : expected.length + ' fraz zgodnych');
 
-      // Oba README cytuja naglowki sekcji raportu. Sprawdzamy, czy kod NAPRAWDE
-      // je wypisuje — README, ktore tlumaczy wyjscie narzedzia, pokazuje cos,
-      // czego nikt nigdy nie zobaczy na ekranie.
-      for (const [label, file] of [['README.md', EN], ['README.pl.md', PL]]) {
+      const readmeNeedles = [
+        'IN BOTH, BUT DIFFERENT',
+        'NO CALLABLE ROLE',
+        'public.restore_note(uuid)',
+      ];
+      const readmeText = readFile(EN);
+      const readmeMissing = readmeNeedles.filter((f) => !readmeText.includes(f));
+      recordSet('README.md cytuje angielskie naglowki raportu', readmeNeedles.length,
+        readmeMissing.length === 0,
+        readmeMissing.length ? 'w README brakuje: ' + readmeMissing.join(' | ') : 'ok');
+
+      if (!fs.existsSync(path.join(ROOT, 'docs', 'demo.svg'))) {
+        record('docs/demo.svg istnieje', false, 'missing');
+      } else {
+        const svg = readFile(path.join(ROOT, 'docs', 'demo.svg'));
+        record('docs/demo.svg istnieje', /#0d1117/.test(svg) && /#161b22/.test(svg)
+          && /IN BOTH, BUT DIFFERENT/.test(svg) && /NO CALLABLE ROLE/.test(svg),
+          'dark terminal SVG');
+      }
+
+      // README i reference cytuja naglowki sekcji raportu. Sprawdzamy, czy kod
+      // NAPRAWDE je wypisuje.
+      for (const [label, file, haystack] of [
+        ['README.md', EN, report],
+        ['docs/reference.md', REF, report],
+        ['README.pl.md', PL, reportPl],
+      ]) {
         const quoted = new Set();
         for (const b of codeBlocks(readFile(file))) {
           for (const m of b.content.matchAll(/^([A-Z][A-Z ,—-]{6,})\s*\(\d+\)\s*$/gm)) {
@@ -320,7 +346,7 @@ function checkFindingExample() {
           }
         }
         if (!quoted.size) continue;
-        const nonExistent = [...quoted].filter((h) => !report.includes(h));
+        const nonExistent = [...quoted].filter((h) => !haystack.includes(h));
         recordSet(label + ': quoted naglowki sekcji istnieja w wyjsciu', quoted.size,
           nonExistent.length === 0,
           nonExistent.length
@@ -337,7 +363,7 @@ function checkFindingExample() {
 
 function checkCommands() {
   const wszystkie = [];
-  for (const file of [EN, PL]) {
+  for (const file of [EN, REF, PL]) {
     for (const b of codeBlocks(readFile(file))) {
       if (!['bash', 'sh', 'powershell', ''].includes(b.lang)) continue;
       for (const l of b.content.split('\n')) {

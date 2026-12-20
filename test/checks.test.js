@@ -53,7 +53,7 @@ function scopeRows(page, heading) {
 
 test('kazda kontrola ma wiersz w tabeli Scope na obu stronach', () => {
   for (const [page, heading, lang] of [
-    ['README.md', '## Scope', 'en'],
+    ['docs/reference.md', '## Scope', 'en'],
     ['README.pl.md', '## Zakres', 'pl'],
   ]) {
     const rows = scopeRows(page, heading);
