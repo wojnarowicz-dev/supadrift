@@ -93,6 +93,11 @@ function isAlwaysTrueExpr(expr) {
     || compact === '1::int=1::int';
 }
 
+function lastTouch(tbl, kind) {
+  const hits = (tbl.touched || []).filter((t) => t.kind === kind);
+  return hits.length ? hits[hits.length - 1] : null;
+}
+
 function fingerprintOf(ruleId, key) {
   return crypto.createHash('sha256')
     .update(ruleId + String.fromCharCode(31) + key)
@@ -136,16 +141,20 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
     const fullName = tbl.schema + '.' + tbl.name;
 
     if (!tbl.rls) {
+      const disabled = lastTouch(tbl, 'disable rls');
       findings.push({
         ruleId: 'supadrift/rls-not-enabled',
         level: 'error',
         severity: 'high',
         key: fullName,
         object: fullName,
-        file: tbl.createdIn || tbl.declaredIn || null,
-        line: tbl.createdLine || tbl.declaredLine || 1,
-        message: 'Table ' + fullName + ' is created without ALTER TABLE ' + fullName
-          + ' ENABLE ROW LEVEL SECURITY.',
+        file: disabled ? disabled.file : (tbl.createdIn || tbl.declaredIn || null),
+        line: disabled ? (disabled.line || 1) : (tbl.createdLine || tbl.declaredLine || 1),
+        message: disabled
+          ? 'Table ' + fullName + ' has Row Level Security disabled by ALTER TABLE '
+            + fullName + ' DISABLE ROW LEVEL SECURITY.'
+          : 'Table ' + fullName + ' is created without ALTER TABLE ' + fullName
+            + ' ENABLE ROW LEVEL SECURITY.',
       });
     } else {
       const tablePolicies = policiesByTable.get(fullName) || [];
@@ -196,8 +205,8 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
         severity: 'high',
         key: fullName + '::' + pol.name,
         object: pol.name + ' on ' + fullName,
-        file: pol.createdIn || null,
-        line: pol.line || 1,
+        file: pol.lastChangedIn || pol.createdIn || null,
+        line: pol.lastChangedLine || pol.line || 1,
         message: 'Policy "' + pol.name + '" on ' + fullName + ' allows unrestricted '
           + cmd.toUpperCase() + ' for role(s) ' + exposed.join(', ')
           + ' via ' + clauses.join(' and ') + '.',
@@ -217,7 +226,10 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
     const hygiene = isExplicitEmpty ? null : classify(fn.searchPath);
     if (hygiene !== null) {
       const fnLabel = fn.text || (fn.schema + '.' + fn.name);
-      if (allowSearchPath.has(fnLabel.toLowerCase()) || allowSearchPath.has((fn.schema + '.' + fn.name).toLowerCase())) {
+      if (allowSearchPath.has(String(fn.key || '').toLowerCase())
+        || allowSearchPath.has(fnLabel.toLowerCase())
+        || allowSearchPath.has((fn.schema + '.' + fn.name).toLowerCase())
+        || allowSearchPath.has(String(fn.name).toLowerCase())) {
         continue;
       }
       let reason;
@@ -234,8 +246,8 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
         severity: 'high',
         key: fn.key || fnLabel,
         object: fnLabel,
-        file: fn.createdIn || fn.declaredIn || null,
-        line: fn.createdLine || fn.line || fn.declaredLine || 1,
+        file: fn.lastChangedIn || fn.createdIn || fn.declaredIn || null,
+        line: fn.lastChangedLine || fn.createdLine || fn.line || fn.declaredLine || 1,
         message: 'SECURITY DEFINER function ' + fnLabel + ' ' + reason,
       });
     }

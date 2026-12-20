@@ -5,6 +5,7 @@ const path = require('path');
 const readline = require('readline');
 const { auditRlsMigrations, buildRlsSarif, renderRlsReport } = require('./rls-audit');
 const { buildExpected } = require('./expected');
+const { loadConfigFile } = require('./config');
 
 const PKG = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 const PROTOCOL_VERSION = '2024-11-05';
@@ -79,9 +80,17 @@ function handleToolCall(name, args = {}) {
         content: [{ type: 'text', text: 'Migrations directory not found: ' + resolved }],
       };
     }
+    const loaded = loadConfigFile({
+      cwd: process.cwd(),
+      migrationsDir: resolved,
+      lang: 'en',
+    });
+    const lists = loaded ? loaded.lists : { allowNoPolicy: [], allowSearchPath: [] };
     const audit = auditRlsMigrations(resolved, {
       schemas: Array.isArray(args.schemas) && args.schemas.length ? args.schemas : ['public'],
       asOf: args.asOf || null,
+      allowNoPolicy: lists.allowNoPolicy,
+      allowSearchPath: lists.allowSearchPath,
     });
     const format = args.format || 'json';
     if (format !== 'json' && format !== 'sarif' && format !== 'text') {

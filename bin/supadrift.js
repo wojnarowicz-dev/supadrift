@@ -33,6 +33,7 @@ const { renderReport, renderFix } = require('../src/report');
 const { buildSarif } = require('../src/sarif');
 const { auditRlsMigrations, buildRlsSarif, renderRlsReport } = require('../src/rls-audit');
 const { startMcpServer } = require('../src/mcp');
+const { loadConfigFile } = require('../src/config');
 
 function parseArgs(argv, lang) {
   const o = {
@@ -163,33 +164,22 @@ function exitError(msg, code) {
  * Plik NIE MOZE zawierac poswiadczen i supadrift ich stad nie czyta.
  */
 function loadConfig(o, lang) {
-  const candidates = o.config
-    ? [path.resolve(o.config)]
-    : [
-      path.join(process.cwd(), 'supadrift.json'),
-      path.join(path.dirname(path.dirname(o.migrationsDir)), 'supadrift.json'),
-    ];
-  for (const file of candidates) {
-    let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
-    let cfg;
-    try {
-      cfg = JSON.parse(text);
-    } catch (e) {
-      // Komunikat V8 potrafi zawierac FRAGMENT PLIKU. Zostawiamy samo
-      // polozenie bledu — plik konfiguracyjny nie ma prawa zawierac
-      // poswiadczen, ale nie budujemy bezpieczenstwa na cudzej dyscyplinie.
-      const position = /position (\d+)/.exec(String(e.message));
-      throw exitError(t(lang, 'configUnreadable', file)
-        + (position ? t(lang, 'configJsonPosition', position[1]) : t(lang, 'configJsonInvalid')), 2);
-    }
-    for (const k of ['allowOwnerOnly', 'allowNoPolicy', 'allowSearchPath', 'allowManual', 'ignoreRoles']) {
-      if (Array.isArray(cfg[k])) o[k] = o[k].concat(cfg[k].map(String));
-    }
-    return file;
+  let loaded;
+  try {
+    loaded = loadConfigFile({
+      configPath: o.config,
+      cwd: process.cwd(),
+      migrationsDir: o.migrationsDir,
+      lang,
+    });
+  } catch (e) {
+    throw exitError(e && e.message ? e.message : String(e), e && e.supadriftExit ? e.supadriftExit : 2);
   }
-  if (o.config) throw exitError(t(lang, 'configMissing', o.config), 2);
-  return null;
+  if (!loaded) return null;
+  for (const k of ['allowOwnerOnly', 'allowNoPolicy', 'allowSearchPath', 'allowManual', 'ignoreRoles']) {
+    o[k] = o[k].concat(loaded.lists[k]);
+  }
+  return loaded.file;
 }
 
 function resolveMigrationsDir(given, lang) {
@@ -444,6 +434,9 @@ async function main() {
       fs.writeFileSync(path.resolve(o.sarifFile), sarifJson, 'utf8');
     }
     for (const ostrz of warnings) process.stderr.write('supadrift: ' + ostrz + '\n');
+    if (o.fixFile) {
+      fs.writeFileSync(path.resolve(o.fixFile), secrets.redact(fixSql), 'utf8');
+    }
     return exitCodeFor(summary, { sarif: true });
   }
 

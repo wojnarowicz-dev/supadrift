@@ -178,3 +178,111 @@ test('CLI --help documents --rls, --format, --sarif, and --mcp', () => {
   assert.match(r.stdout, /--sarif/);
   assert.match(r.stdout, /--mcp/);
 });
+
+test('RLS audit: SARIF locations follow ALTER POLICY, CREATE OR REPLACE, and ALTER FUNCTION', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_create.sql': [
+      'CREATE TABLE public.docs (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "docs_update" ON public.docs FOR UPDATE TO authenticated USING (auth.uid() = id) WITH CHECK (auth.uid() = id);',
+      "CREATE FUNCTION public.guard(p_id uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$ BEGIN END; $$;",
+    ].join('\n'),
+    '20260102000000_alter.sql': [
+      '-- later policy rewrite',
+      'ALTER POLICY "docs_update" ON public.docs USING (true) WITH CHECK (true);',
+      '',
+      'CREATE OR REPLACE FUNCTION public.guard(p_id uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN END; $$;',
+    ].join('\n'),
+    '20260103000000_alter_fn.sql': [
+      '-- later function attribute change',
+      'ALTER FUNCTION public.guard(uuid) SECURITY DEFINER;',
+      'ALTER FUNCTION public.guard(uuid) RESET ALL;',
+    ].join('\n'),
+  });
+
+  const audit = auditRlsMigrations(dir);
+  const policy = audit.findings.find((f) => f.ruleId === 'supadrift/rls-permissive-write');
+  assert.ok(policy, JSON.stringify(audit.findings, null, 2));
+  assert.equal(policy.file, '20260102000000_alter.sql');
+  assert.equal(policy.line, 2);
+
+  const fn = audit.findings.find((f) => f.ruleId === 'supadrift/security-definer-missing-search-path');
+  assert.ok(fn, JSON.stringify(audit.findings, null, 2));
+  assert.equal(fn.file, '20260103000000_alter_fn.sql');
+  assert.equal(fn.line, 3);
+
+  const { doc } = buildRlsSarif(audit, { baseDir: dir, version: '0.2.1' });
+  const policyResult = doc.runs[0].results.find((r) => r.ruleId === 'supadrift/rls-permissive-write');
+  const fnResult = doc.runs[0].results.find((r) => r.ruleId === 'supadrift/security-definer-missing-search-path');
+  assert.equal(policyResult.locations[0].physicalLocation.artifactLocation.uri, '20260102000000_alter.sql');
+  assert.equal(policyResult.locations[0].physicalLocation.region.startLine, 2);
+  assert.equal(fnResult.locations[0].physicalLocation.artifactLocation.uri, '20260103000000_alter_fn.sql');
+  assert.equal(fnResult.locations[0].physicalLocation.region.startLine, 3);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('RLS audit: disabled RLS is reported as disabled and points at DISABLE ROW LEVEL SECURITY', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_create.sql': [
+      'CREATE TABLE public.notes (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "notes_read" ON public.notes FOR SELECT TO authenticated USING (true);',
+    ].join('\n'),
+    '20260102000000_disable.sql': [
+      '-- turn RLS back off',
+      'ALTER TABLE public.notes DISABLE ROW LEVEL SECURITY;',
+    ].join('\n'),
+  });
+
+  const audit = auditRlsMigrations(dir);
+  const finding = audit.findings.find((f) => f.ruleId === 'supadrift/rls-not-enabled');
+  assert.ok(finding, JSON.stringify(audit.findings, null, 2));
+  assert.match(finding.message, /disabled/i);
+  assert.doesNotMatch(finding.message, /created without/i);
+  assert.equal(finding.file, '20260102000000_disable.sql');
+  assert.equal(finding.line, 2);
+
+  const { doc } = buildRlsSarif(audit, { baseDir: dir, version: '0.2.1' });
+  const result = doc.runs[0].results.find((r) => r.ruleId === 'supadrift/rls-not-enabled');
+  assert.equal(result.locations[0].physicalLocation.artifactLocation.uri, '20260102000000_disable.sql');
+  assert.equal(result.locations[0].physicalLocation.region.startLine, 2);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('RLS audit: allowSearchPath accepts a bare function name and a compact signature key', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_fn.sql': [
+      'CREATE TABLE public.ok (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.ok ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "ok_read" ON public.ok FOR SELECT TO authenticated USING (true);',
+      'CREATE FUNCTION public.cron_only(p_id uuid, p_tag text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN END; $$;',
+    ].join('\n'),
+  });
+
+  const bare = auditRlsMigrations(dir, { allowSearchPath: ['cron_only'] });
+  assert.equal(
+    bare.findings.filter((f) => f.ruleId === 'supadrift/security-definer-missing-search-path').length,
+    0,
+    JSON.stringify(bare.findings, null, 2)
+  );
+
+  const compact = auditRlsMigrations(dir, { allowSearchPath: ['public.cron_only(uuid,text)'] });
+  assert.equal(
+    compact.findings.filter((f) => f.ruleId === 'supadrift/security-definer-missing-search-path').length,
+    0,
+    JSON.stringify(compact.findings, null, 2)
+  );
+
+  const spaced = auditRlsMigrations(dir, { allowSearchPath: ['public.cron_only(uuid, text)'] });
+  assert.equal(spaced.findings.filter((f) => f.ruleId === 'supadrift/security-definer-missing-search-path').length, 0);
+
+  const unmatched = auditRlsMigrations(dir, { allowSearchPath: ['other_fn'] });
+  assert.equal(
+    unmatched.findings.filter((f) => f.ruleId === 'supadrift/security-definer-missing-search-path').length,
+    1
+  );
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});

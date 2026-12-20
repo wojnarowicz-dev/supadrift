@@ -215,6 +215,8 @@ function onCreate(st, ctx) {
     existing.securityDefiner = securityDefiner;
     existing.settings = settings;
     existing.searchPath = searchPath;
+    existing.lastChangedIn = ctx.file;
+    existing.lastChangedLine = st.line;
     return;
   }
 
@@ -233,6 +235,8 @@ function onCreate(st, ctx) {
     declared: true,
     createdIn: ctx.file,
     createdLine: st.line,
+    lastChangedIn: ctx.file,
+    lastChangedLine: st.line,
     replacedIn: [],
     owner: null,
     // Domyslny ACL po CREATE: wlasciciel + PUBLIC.
@@ -493,6 +497,7 @@ function onCreatePolicy(st, ctx, i) {
     using: null, usingRaw: null,
     check: null, checkRaw: null,
     createdIn: ctx.file, line: st.line,
+    lastChangedIn: ctx.file, lastChangedLine: st.line,
     declared: true,
   };
   readPolicyClauses(t, i, ctx, pol);
@@ -563,6 +568,8 @@ function onAlterPolicy(st, ctx, i) {
       ctx.policies.delete(key);
       pol.name = t[ren + 2].v;
       pol.key = policyKey(schema, qn.name, pol.name);
+      pol.lastChangedIn = ctx.file;
+      pol.lastChangedLine = st.line;
       ctx.policies.set(pol.key, pol);
     }
     return;
@@ -575,10 +582,13 @@ function onAlterPolicy(st, ctx, i) {
       permissive: true, cmd: 'all', roles: ['public'],
       using: null, usingRaw: null, check: null, checkRaw: null,
       createdIn: null, line: st.line, declared: false,
+      lastChangedIn: ctx.file, lastChangedLine: st.line,
     };
     ctx.policies.set(key, pol);
   }
   readPolicyClauses(t, i, ctx, pol);
+  pol.lastChangedIn = ctx.file;
+  pol.lastChangedLine = st.line;
 }
 
 function onDropPolicy(st, ctx, i) {
@@ -706,6 +716,8 @@ function onGrantRevoke(st, ctx) {
         declared: false,
         createdIn: null,
         createdLine: 0,
+        lastChangedIn: null,
+        lastChangedLine: 0,
         replacedIn: [],
         owner: null,
         acl: new Map([[OWNER, mkPriv()], ['public', mkPriv()]]),
@@ -1021,7 +1033,9 @@ function onAlter(st, ctx) {
   // ALTER FUNCTION ... SET search_path = ... — druga droga do tego samego stanu
   // co SET w CREATE FUNCTION, wiec musi trafiac w to samo miejsce w modelu.
   const settings = readFunctionSettings(t, i);
+  let mutated = false;
   if (settings.size) {
+    mutated = true;
     for (const key of keys) {
       const f = ctx.functions.get(key);
       if (!f) continue;
@@ -1030,6 +1044,7 @@ function onAlter(st, ctx) {
     }
   }
   if (findSeq(t, i, ['reset', 'all']) !== -1) {
+    mutated = true;
     for (const key of keys) {
       const f = ctx.functions.get(key);
       if (!f) continue;
@@ -1038,10 +1053,20 @@ function onAlter(st, ctx) {
     }
   }
   if (findSeq(t, i, ['security', 'definer']) !== -1) {
+    mutated = true;
     for (const key of keys) if (ctx.functions.get(key)) ctx.functions.get(key).securityDefiner = true;
   }
   if (findSeq(t, i, ['security', 'invoker']) !== -1) {
+    mutated = true;
     for (const key of keys) if (ctx.functions.get(key)) ctx.functions.get(key).securityDefiner = false;
+  }
+  if (mutated) {
+    for (const key of keys) {
+      const f = ctx.functions.get(key);
+      if (!f) continue;
+      f.lastChangedIn = ctx.file;
+      f.lastChangedLine = st.line;
+    }
   }
 
   const ownerIdx = findSeq(t, i, ['owner', 'to']);

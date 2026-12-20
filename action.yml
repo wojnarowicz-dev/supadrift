@@ -97,7 +97,12 @@ runs:
         if [ "$EXIT_CODE" -eq 2 ]; then
           exit 2
         fi
-        if [ "$INPUT_FAIL_ON_FINDINGS" = "true" ] && [ "$EXIT_CODE" -ne 0 ]; then
-          exit "$EXIT_CODE"
+        if [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]; then
+          if [ "${FINDINGS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
+            exit 1
+          fi
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            exit "$EXIT_CODE"
+          fi
         fi
         exit 0

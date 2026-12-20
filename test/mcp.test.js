@@ -124,3 +124,28 @@ test('MCP stdio server obeys JSON-RPC 2.0 notifications, missing method (-32600)
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('MCP supadrift_rls_audit honors allowNoPolicy and allowSearchPath from supadrift.json', async () => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-mcp-cfg-'));
+  const migrations = path.join(project, 'supabase', 'migrations');
+  fs.mkdirSync(migrations, { recursive: true });
+  fs.writeFileSync(path.join(migrations, '20260101000000_cfg.sql'), [
+    'CREATE TABLE public.quota_usage (id uuid PRIMARY KEY);',
+    'ALTER TABLE public.quota_usage ENABLE ROW LEVEL SECURITY;',
+    'CREATE FUNCTION public.cron_only() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN END; $$;',
+  ].join('\n'), 'utf8');
+  fs.writeFileSync(path.join(project, 'supadrift.json'), JSON.stringify({
+    allowNoPolicy: ['public.quota_usage'],
+    allowSearchPath: ['cron_only'],
+  }, null, 2) + '\n', 'utf8');
+
+  const { code, responses, stderr } = await runMcpSession(['--mcp'], [
+    { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'supadrift_rls_audit', arguments: { migrationsDir: migrations, format: 'json' } } },
+  ]);
+
+  assert.equal(code, 0, 'stderr: ' + stderr);
+  const auditPayload = JSON.parse(responses[0].result.content[0].text);
+  assert.equal(auditPayload.counts.findings, 0, JSON.stringify(auditPayload.findings, null, 2));
+
+  fs.rmSync(project, { recursive: true, force: true });
+});
