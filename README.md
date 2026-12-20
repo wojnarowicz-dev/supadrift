@@ -689,7 +689,7 @@ agreed with the migration and both were wrong. Drift there is **zero**, and the
 intent check still says `dead: in both`. That scenario is the first test in
 `test/intent.test.js` and runs without a database.
 
-All of it: `npm test` — 201 tests, no connection to anything.
+All of it: `npm test` — 225 tests, no connection to anything.
 
 ## The six triggers that were not in the mock
 
@@ -857,6 +857,9 @@ and it turns out to be no easier to avoid in the tooling that hunts it.
 --config <file>         exception lists (default supadrift.json)
 --fix <file>            write the repair migration to a file
 --no-fix                do not print the repair migration
+--rls                   offline RLS & SECURITY DEFINER SQL audit (no DB required)
+--format <text|json|sarif>  stdout output format (default: text)
+--mcp                   start MCP stdio server (alias: supadrift mcp)
 --json                  output as JSON
 --env-file <file>       where to read .env from (default ./.env)
 --lang <en|pl>          language of help and CLI messages (default English)
@@ -985,3 +988,54 @@ than the start of a quote. Every one of those has a test.
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+## GitHub Actions + Code Scanning (SARIF)
+
+Run offline RLS and security policy audits on every pull request and upload SARIF 2.1.0 alerts directly to GitHub Code Scanning:
+
+```yaml
+name: Supabase RLS Audit
+on: [pull_request]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  supadrift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: wojnarowicz-dev/supadrift@main
+        with:
+          path: supabase/migrations
+          mode: rls
+          format: sarif
+          sarif-file: supadrift.sarif
+          fail-on-findings: true
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: supadrift.sarif
+```
+
+You can also run the offline RLS audit locally with SARIF output:
+
+```bash
+npx supadrift --rls --migrations supabase/migrations --format sarif
+```
+
+## MCP Server (Claude Code / Cursor)
+
+`supadrift` includes a built-in stdio MCP server (`--mcp` or `mcp`) exposing `supadrift_rls_audit` and `supadrift_inspect_migrations` directly to AI coding agents:
+
+```json
+{
+  "mcpServers": {
+    "supadrift": {
+      "command": "npx",
+      "args": ["-y", "supadrift", "--mcp"]
+    }
+  }
+}
+```

@@ -215,6 +215,8 @@ function onCreate(st, ctx) {
     existing.securityDefiner = securityDefiner;
     existing.settings = settings;
     existing.searchPath = searchPath;
+    existing.lastChangedIn = ctx.file;
+    existing.lastChangedLine = st.line;
     return;
   }
 
@@ -233,6 +235,8 @@ function onCreate(st, ctx) {
     declared: true,
     createdIn: ctx.file,
     createdLine: st.line,
+    lastChangedIn: ctx.file,
+    lastChangedLine: st.line,
     replacedIn: [],
     owner: null,
     // Domyslny ACL po CREATE: wlasciciel + PUBLIC.
@@ -357,6 +361,8 @@ function onCreateTable(st, ctx, i) {
     declared: true,
     createdIn: ctx.file,
     createdLine: st.line,
+    lastPolicyFile: null,
+    lastPolicyLine: 0,
     touched: [],
     ops: [],
   });
@@ -369,7 +375,8 @@ function ensureTable(ctx, schema, name) {
     tb = {
       key, schema: schema || 'public', name,
       rls: false, force: false,
-      declared: false, createdIn: null, createdLine: 0, touched: [], ops: [],
+      declared: false, createdIn: null, createdLine: 0,
+      lastPolicyFile: null, lastPolicyLine: 0, touched: [], ops: [],
     };
     ctx.tables.set(key, tb);
   }
@@ -493,11 +500,13 @@ function onCreatePolicy(st, ctx, i) {
     using: null, usingRaw: null,
     check: null, checkRaw: null,
     createdIn: ctx.file, line: st.line,
+    lastChangedIn: ctx.file, lastChangedLine: st.line,
     declared: true,
   };
   readPolicyClauses(t, i, ctx, pol);
   ctx.stats.policies++;
   ctx.policies.set(pol.key, pol);
+  markTablePolicyChange(ctx, pol.schema, pol.table, st);
 }
 
 const POLICY_CLAUSE_STOP = ['using', 'with'];
@@ -563,7 +572,10 @@ function onAlterPolicy(st, ctx, i) {
       ctx.policies.delete(key);
       pol.name = t[ren + 2].v;
       pol.key = policyKey(schema, qn.name, pol.name);
+      pol.lastChangedIn = ctx.file;
+      pol.lastChangedLine = st.line;
       ctx.policies.set(pol.key, pol);
+      markTablePolicyChange(ctx, schema, qn.name, st);
     }
     return;
   }
@@ -575,10 +587,14 @@ function onAlterPolicy(st, ctx, i) {
       permissive: true, cmd: 'all', roles: ['public'],
       using: null, usingRaw: null, check: null, checkRaw: null,
       createdIn: null, line: st.line, declared: false,
+      lastChangedIn: ctx.file, lastChangedLine: st.line,
     };
     ctx.policies.set(key, pol);
   }
   readPolicyClauses(t, i, ctx, pol);
+  pol.lastChangedIn = ctx.file;
+  pol.lastChangedLine = st.line;
+  markTablePolicyChange(ctx, schema, qn.name, st);
 }
 
 function onDropPolicy(st, ctx, i) {
@@ -591,7 +607,18 @@ function onDropPolicy(st, ctx, i) {
   i++;
   const qn = readQualifiedName(t, i);
   if (!qn) return;
-  ctx.policies.delete(policyKey(qn.schema || 'public', qn.name, name));
+  const key = policyKey(qn.schema || 'public', qn.name, name);
+  const existed = ctx.policies.has(key);
+  ctx.policies.delete(key);
+  // DROP POLICY IF EXISTS of an absent policy does not change table state.
+  if (existed) markTablePolicyChange(ctx, qn.schema || 'public', qn.name, st);
+}
+
+function markTablePolicyChange(ctx, schema, table, st) {
+  const tb = ctx.tables.get(tableKey(schema, table));
+  if (!tb) return;
+  tb.lastPolicyFile = ctx.file;
+  tb.lastPolicyLine = st.line;
 }
 
 // --- DROP FUNCTION ----------------------------------------------------------
@@ -706,6 +733,8 @@ function onGrantRevoke(st, ctx) {
         declared: false,
         createdIn: null,
         createdLine: 0,
+        lastChangedIn: null,
+        lastChangedLine: 0,
         replacedIn: [],
         owner: null,
         acl: new Map([[OWNER, mkPriv()], ['public', mkPriv()]]),
@@ -1021,6 +1050,7 @@ function onAlter(st, ctx) {
   // ALTER FUNCTION ... SET search_path = ... — druga droga do tego samego stanu
   // co SET w CREATE FUNCTION, wiec musi trafiac w to samo miejsce w modelu.
   const settings = readFunctionSettings(t, i);
+  let mutated = false;
   if (settings.size) {
     for (const key of keys) {
       const f = ctx.functions.get(key);
@@ -1028,20 +1058,40 @@ function onAlter(st, ctx) {
       for (const [name, val] of settings) f.settings.set(name, val);
       if (settings.has('search_path')) f.searchPath = settings.get('search_path').values;
     }
+    if (settings.has('search_path')) mutated = true;
   }
   if (findSeq(t, i, ['reset', 'all']) !== -1) {
+    mutated = true;
     for (const key of keys) {
       const f = ctx.functions.get(key);
       if (!f) continue;
       f.settings = new Map();
       f.searchPath = null;
     }
+  } else if (findSeq(t, i, ['reset', 'search_path']) !== -1) {
+    mutated = true;
+    for (const key of keys) {
+      const f = ctx.functions.get(key);
+      if (!f) continue;
+      f.settings.delete('search_path');
+      f.searchPath = null;
+    }
   }
   if (findSeq(t, i, ['security', 'definer']) !== -1) {
+    mutated = true;
     for (const key of keys) if (ctx.functions.get(key)) ctx.functions.get(key).securityDefiner = true;
   }
   if (findSeq(t, i, ['security', 'invoker']) !== -1) {
+    mutated = true;
     for (const key of keys) if (ctx.functions.get(key)) ctx.functions.get(key).securityDefiner = false;
+  }
+  if (mutated) {
+    for (const key of keys) {
+      const f = ctx.functions.get(key);
+      if (!f) continue;
+      f.lastChangedIn = ctx.file;
+      f.lastChangedLine = st.line;
+    }
   }
 
   const ownerIdx = findSeq(t, i, ['owner', 'to']);

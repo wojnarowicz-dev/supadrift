@@ -9,6 +9,8 @@ module.exports = {
   ...require('./introspect'),
   ...require('./compare'),
   ...require('./report'),
+  ...require('./rls-audit'),
+  mcp: require('./mcp'),
   secrets: require('./secrets'),
   readonly: require('./db/readonly'),
   drivers: {

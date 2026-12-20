@@ -1,0 +1,112 @@
+name: 'supadrift — Supabase RLS & Migration Security Audit'
+description: 'Audit Supabase SQL migrations for missing RLS, permissive write policies, SECURITY DEFINER search_path risks, and permission drift.'
+branding:
+  icon: 'shield'
+  color: 'green'
+
+inputs:
+  path:
+    description: 'Path to the SQL migrations directory'
+    required: false
+    default: 'supabase/migrations'
+  mode:
+    description: 'Audit mode: "rls" (offline SQL migration audit) or "drift" (compare migrations against live DB)'
+    required: false
+    default: 'rls'
+  format:
+    description: 'Output format: sarif, json, or text'
+    required: false
+    default: 'sarif'
+  sarif-file:
+    description: 'Path to write the SARIF 2.1.0 report file'
+    required: false
+    default: 'supadrift.sarif'
+  fail-on-findings:
+    description: 'Fail the workflow step when findings are reported (true or false)'
+    required: false
+    default: 'true'
+  schemas:
+    description: 'Comma-separated PostgreSQL schemas to audit (default: public)'
+    required: false
+    default: 'public'
+
+outputs:
+  findings-count:
+    description: 'Number of findings detected'
+    value: ${{ steps.run.outputs.findings_count }}
+  sarif-file:
+    description: 'Path to the generated SARIF 2.1.0 file'
+    value: ${{ steps.run.outputs.sarif_file }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Install action dependencies
+      shell: bash
+      run: |
+        if [ ! -d "${{ github.action_path }}/node_modules" ]; then
+          npm ci --omit=dev --prefix "${{ github.action_path }}"
+        fi
+
+    - name: Run supadrift
+      id: run
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+        INPUT_SCHEMAS: ${{ inputs.schemas }}
+      run: |
+        set +e
+        OUT_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/supadrift-output.XXXXXX")"
+        SARIF_TMP=""
+        trap 'rm -f "$OUT_FILE" "$SARIF_TMP"' EXIT
+
+        ARGS=("--migrations" "$INPUT_PATH")
+        IFS=',' read -ra SCHEMA_LIST <<< "$INPUT_SCHEMAS"
+        for s in "${SCHEMA_LIST[@]}"; do
+          s_trimmed="${s#"${s%%[![:space:]]*}"}"
+          s_trimmed="${s_trimmed%"${s_trimmed##*[![:space:]]}"}"
+          if [ -n "$s_trimmed" ]; then
+            ARGS+=("--schema" "$s_trimmed")
+          fi
+        done
+
+        if [ "$INPUT_MODE" = "rls" ]; then
+          ARGS+=("--rls")
+        fi
+
+        ARGS+=("--format" "$INPUT_FORMAT")
+        SARIF_PATH="$INPUT_SARIF_FILE"
+        if [ -z "$SARIF_PATH" ]; then
+          SARIF_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/supadrift-sarif.XXXXXX")"
+          SARIF_PATH="$SARIF_TMP"
+        fi
+        ARGS+=("--sarif" "$SARIF_PATH")
+
+        node "${{ github.action_path }}/bin/supadrift.js" "${ARGS[@]}" > "$OUT_FILE"
+        EXIT_CODE=$?
+        cat "$OUT_FILE"
+
+        FINDINGS_COUNT=0
+        if [ -f "$SARIF_PATH" ]; then
+          FINDINGS_COUNT=$(node -e "const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log((d.runs && d.runs[0] && d.runs[0].results ? d.runs[0].results.length : 0));" "$SARIF_PATH" 2>/dev/null || echo 0)
+        fi
+
+        echo "findings_count=$FINDINGS_COUNT" >> "$GITHUB_OUTPUT"
+        echo "sarif_file=$INPUT_SARIF_FILE" >> "$GITHUB_OUTPUT"
+
+        if [ "$EXIT_CODE" -eq 2 ]; then
+          exit 2
+        fi
+        if [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]; then
+          if [ "${FINDINGS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
+            exit 1
+          fi
+          if [ "$EXIT_CODE" -ne 0 ]; then
+            exit "$EXIT_CODE"
+          fi
+        fi
+        exit 0

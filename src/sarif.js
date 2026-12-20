@@ -277,7 +277,7 @@ function buildSarif(ctx, opts) {
         driver: {
           name: 'supadrift',
           version: opts.version,
-          informationUri: 'https://github.com/',
+          informationUri: 'https://github.com/wojnarowicz-dev/supadrift',
           rules: usedRules.map((r) => ({
             id: r.id,
             name: r.name,

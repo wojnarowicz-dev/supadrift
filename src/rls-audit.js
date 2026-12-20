@@ -1,0 +1,476 @@
+'use strict';
+
+const path = require('path');
+const crypto = require('crypto');
+const { buildExpected } = require('./expected');
+const { classify, HYGIENE } = require('./secdef');
+
+const SARIF_SCHEMA = 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json';
+const INFO_URI = 'https://github.com/wojnarowicz-dev/supadrift';
+
+const RLS_RULES = [
+  {
+    id: 'supadrift/rls-not-enabled',
+    name: 'RlsNotEnabled',
+    defaultLevel: 'error',
+    short: 'Table created without enabling Row Level Security (RLS).',
+    full: 'PostgreSQL creates tables with Row Level Security disabled by default. On Supabase, '
+      + 'tables in exposed schemas such as public without ALTER TABLE ... ENABLE ROW LEVEL SECURITY '
+      + 'can be read or modified directly through PostgREST.',
+  },
+  {
+    id: 'supadrift/rls-no-policies',
+    name: 'RlsNoPolicies',
+    defaultLevel: 'warning',
+    short: 'Table has RLS enabled but defines zero RLS policies.',
+    full: 'Enabling Row Level Security without defining any policies denies all access for '
+      + 'non-bypass roles (anon and authenticated). This often indicates an incomplete migration '
+      + 'or an unintended silent lockout.',
+  },
+  {
+    id: 'supadrift/rls-permissive-write',
+    name: 'RlsPermissiveWritePolicy',
+    defaultLevel: 'error',
+    short: 'Overly permissive RLS policy allows unrestricted writes (USING (true) or WITH CHECK (true)).',
+    full: 'A permissive RLS policy on INSERT, UPDATE, DELETE, or ALL with an always-true predicate '
+      + '(USING (true) or WITH CHECK (true)) for public, anon, or authenticated allows any caller '
+      + 'in that role to mutate rows without ownership or authorization checks.',
+  },
+  {
+    id: 'supadrift/security-definer-missing-search-path',
+    name: 'SecurityDefinerMissingSearchPath',
+    defaultLevel: 'error',
+    short: 'SECURITY DEFINER function is missing an explicit SET search_path.',
+    full: 'A SECURITY DEFINER function runs with the privileges of its owner. Without an explicit '
+      + "SET search_path = '' or SET search_path = public, pg_temp clause, a caller can hijack "
+      + 'unqualified object resolution and escalate privileges.',
+  },
+];
+
+const RLS_RULE_MAP = new Map(RLS_RULES.map((r) => [r.id, r]));
+const WRITE_COMMANDS = new Set(['insert', 'update', 'delete', 'all']);
+const EXPOSED_ROLES = new Set(['public', 'anon', 'authenticated']);
+
+function stripSqlComments(expr) {
+  return String(expr)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--[^\r\n]*/g, ' ');
+}
+
+function isAlwaysTrueExpr(expr) {
+  if (!expr) return false;
+  let s = stripSqlComments(expr).trim().toLowerCase();
+  // Strip balanced outer parentheses
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let wrapsWhole = true;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '(') depth++;
+      else if (s[i] === ')') {
+        depth--;
+        if (depth === 0 && i < s.length - 1) {
+          wrapsWhole = false;
+          break;
+        }
+      }
+    }
+    if (!wrapsWhole) break;
+    s = s.slice(1, -1).trim();
+  }
+  const normalized = s.replace(/\s+/g, ' ');
+  if (normalized === 'not false') return true;
+  const compact = s.replace(/\s+/g, '');
+  return compact === 'true'
+    || compact === '1=1'
+    || compact === 'true=true'
+    || compact === "'t'::boolean"
+    || compact === "'t'::bool"
+    || compact === "'true'::boolean"
+    || compact === "'true'::bool"
+    || compact === '1=1::int'
+    || compact === '1=1::integer'
+    || compact === '1::int=1'
+    || compact === '1::int=1::int';
+}
+
+function lastTouch(tbl, kind) {
+  const hits = (tbl.touched || []).filter((t) => t.kind === kind);
+  return hits.length ? hits[hits.length - 1] : null;
+}
+
+function laterLocation(files, a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const ai = files.indexOf(a.file);
+  const bi = files.indexOf(b.file);
+  if (ai !== bi) return ai > bi ? a : b;
+  return (a.line || 0) >= (b.line || 0) ? a : b;
+}
+
+function noPolicyLocation(tbl, files) {
+  const enable = lastTouch(tbl, 'enable rls');
+  const enableLoc = enable ? { file: enable.file, line: enable.line || 1 } : null;
+  const policyLoc = tbl.lastPolicyFile
+    ? { file: tbl.lastPolicyFile, line: tbl.lastPolicyLine || 1 }
+    : null;
+  const loc = laterLocation(files || [], enableLoc, policyLoc);
+  if (loc) return loc;
+  return {
+    file: tbl.createdIn || tbl.declaredIn || null,
+    line: tbl.createdLine || tbl.declaredLine || 1,
+  };
+}
+
+function predicatePresent(normalized, raw) {
+  return (normalized !== null && normalized !== undefined && String(normalized).trim() !== '')
+    || (raw !== null && raw !== undefined && String(raw).trim() !== '');
+}
+
+function writePredicates(cmd, pol) {
+  const hasUsing = predicatePresent(pol.using, pol.usingRaw);
+  const hasCheck = predicatePresent(pol.check, pol.checkRaw);
+  const usingTrueExpr = isAlwaysTrueExpr(pol.using || pol.usingRaw);
+  const checkTrueExpr = isAlwaysTrueExpr(pol.check || pol.checkRaw);
+  // CREATE POLICY defaults an omitted applicable clause to true. ALTER POLICY
+  // leaves an omitted clause unchanged, so a policy whose CREATE was never
+  // seen cannot treat a missing clause as true.
+  const omittedDefaultsToTrue = pol.declared !== false;
+  const out = {
+    usingTrue: false,
+    checkTrue: false,
+    usingOmitted: false,
+    checkOmitted: false,
+  };
+
+  if (cmd === 'insert') {
+    // INSERT policies use WITH CHECK only. An omitted WITH CHECK defaults to true.
+    if (!hasCheck) {
+      if (omittedDefaultsToTrue) {
+        out.checkTrue = true;
+        out.checkOmitted = true;
+      }
+    } else {
+      out.checkTrue = checkTrueExpr;
+    }
+    return out;
+  }
+
+  if (cmd === 'delete') {
+    if (!hasUsing) {
+      if (omittedDefaultsToTrue) {
+        out.usingTrue = true;
+        out.usingOmitted = true;
+      }
+    } else {
+      out.usingTrue = usingTrueExpr;
+    }
+    return out;
+  }
+
+  // UPDATE and ALL use USING for existing rows. WITH CHECK defaults to USING
+  // when omitted, and to true when both clauses are omitted.
+  if (!hasUsing) {
+    if (omittedDefaultsToTrue) {
+      out.usingTrue = true;
+      out.usingOmitted = true;
+    }
+  } else {
+    out.usingTrue = usingTrueExpr;
+  }
+  if (!hasCheck) {
+    if (!hasUsing) {
+      if (omittedDefaultsToTrue) {
+        out.checkTrue = true;
+        out.checkOmitted = true;
+      }
+    } else {
+      out.checkTrue = usingTrueExpr;
+    }
+  } else {
+    out.checkTrue = checkTrueExpr;
+  }
+  return out;
+}
+
+function fingerprintOf(ruleId, key) {
+  return crypto.createHash('sha256')
+    .update(ruleId + String.fromCharCode(31) + key)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/**
+ * Offline RLS & Security Policy Audit on SQL migration files.
+ *
+ * @param {string} migrationsDir
+ * @param {{ schemas?: string[], asOf?: string|null, allowNoPolicy?: string[], allowSearchPath?: string[] }} [opts]
+ */
+function auditRlsMigrations(migrationsDir, opts = {}) {
+  const schemas = (opts.schemas && opts.schemas.length) ? opts.schemas : ['public'];
+  const schemaSet = new Set(schemas.map((s) => String(s).toLowerCase()));
+  const allowNoPolicy = new Set((opts.allowNoPolicy || []).map((s) => String(s).toLowerCase()));
+  const allowSearchPath = new Set((opts.allowSearchPath || []).map((s) => String(s).toLowerCase()));
+
+  const expected = buildExpected(migrationsDir, {
+    schemas,
+    asOf: opts.asOf || null,
+  });
+
+  const findings = [];
+
+  // Index policies by schema.table
+  const policiesByTable = new Map();
+  for (const pol of expected.policies.values()) {
+    const tKey = pol.schema + '.' + pol.table;
+    if (!policiesByTable.has(tKey)) policiesByTable.set(tKey, []);
+    policiesByTable.get(tKey).push(pol);
+  }
+
+  // 1. Tables without RLS & 2. Tables with RLS enabled but 0 policies
+  let tablesChecked = 0;
+  for (const tbl of expected.tables.values()) {
+    if (!tbl.declared) continue;
+    if (!schemaSet.has(String(tbl.schema).toLowerCase())) continue;
+    tablesChecked++;
+    const fullName = tbl.schema + '.' + tbl.name;
+
+    if (!tbl.rls) {
+      const disabled = lastTouch(tbl, 'disable rls');
+      findings.push({
+        ruleId: 'supadrift/rls-not-enabled',
+        level: 'error',
+        severity: 'high',
+        key: fullName,
+        object: fullName,
+        file: disabled ? disabled.file : (tbl.createdIn || tbl.declaredIn || null),
+        line: disabled ? (disabled.line || 1) : (tbl.createdLine || tbl.declaredLine || 1),
+        message: disabled
+          ? 'Table ' + fullName + ' has Row Level Security disabled by ALTER TABLE '
+            + fullName + ' DISABLE ROW LEVEL SECURITY.'
+          : 'Table ' + fullName + ' is created without ALTER TABLE ' + fullName
+            + ' ENABLE ROW LEVEL SECURITY.',
+      });
+    } else {
+      const tablePolicies = policiesByTable.get(fullName) || [];
+      if (tablePolicies.length === 0
+        && !allowNoPolicy.has(fullName.toLowerCase())
+        && !allowNoPolicy.has(String(tbl.name).toLowerCase())) {
+        const loc = noPolicyLocation(tbl, expected.files);
+        findings.push({
+          ruleId: 'supadrift/rls-no-policies',
+          level: 'warning',
+          severity: 'medium',
+          key: fullName,
+          object: fullName,
+          file: loc.file,
+          line: loc.line,
+          message: 'Table ' + fullName + ' has Row Level Security enabled with 0 policies defined '
+            + '(all non-bypass queries will be silently denied).',
+        });
+      }
+    }
+  }
+
+  // 3. Overly permissive RLS write policies
+  let policiesChecked = 0;
+  for (const pol of expected.policies.values()) {
+    if (!schemaSet.has(String(pol.schema).toLowerCase())) continue;
+    policiesChecked++;
+    if (pol.permissive === false) continue;
+
+    const cmd = String(pol.cmd || 'all').toLowerCase();
+    if (!WRITE_COMMANDS.has(cmd)) continue;
+
+    const roles = (pol.roles && pol.roles.length ? pol.roles : ['public']).map((r) => String(r).toLowerCase());
+    const exposed = roles.filter((r) => EXPOSED_ROLES.has(r));
+    if (exposed.length === 0) continue;
+
+    const predicates = writePredicates(cmd, pol);
+    const usingTrue = predicates.usingTrue;
+    const checkTrue = predicates.checkTrue;
+
+    const clauses = [];
+    if (usingTrue) clauses.push(predicates.usingOmitted ? 'an omitted USING clause (defaults to true)' : 'USING (true)');
+    if (checkTrue) clauses.push(predicates.checkOmitted ? 'an omitted WITH CHECK clause (defaults to true)' : 'WITH CHECK (true)');
+
+    if (clauses.length > 0) {
+      const fullName = pol.schema + '.' + pol.table;
+      findings.push({
+        ruleId: 'supadrift/rls-permissive-write',
+        level: 'error',
+        severity: 'high',
+        key: fullName + '::' + pol.name,
+        object: pol.name + ' on ' + fullName,
+        file: pol.lastChangedIn || pol.createdIn || null,
+        line: pol.lastChangedLine || pol.line || 1,
+        message: 'Policy "' + pol.name + '" on ' + fullName + ' allows unrestricted '
+          + cmd.toUpperCase() + ' for role(s) ' + exposed.join(', ')
+          + ' via ' + clauses.join(' and ') + '.',
+      });
+    }
+  }
+
+  // 4. SECURITY DEFINER functions missing SET search_path
+  let functionsChecked = 0;
+  for (const fn of expected.functions.values()) {
+    if (!fn.declared) continue;
+    if (!schemaSet.has(String(fn.schema).toLowerCase())) continue;
+    functionsChecked++;
+    if (!fn.securityDefiner) continue;
+
+    const isExplicitEmpty = Array.isArray(fn.searchPath) && fn.searchPath.length === 1 && fn.searchPath[0] === '';
+    const hygiene = isExplicitEmpty ? null : classify(fn.searchPath);
+    if (hygiene !== null) {
+      const fnLabel = fn.text || (fn.schema + '.' + fn.name);
+      if (allowSearchPath.has(String(fn.key || '').toLowerCase())
+        || allowSearchPath.has(fnLabel.toLowerCase())
+        || allowSearchPath.has((fn.schema + '.' + fn.name).toLowerCase())
+        || allowSearchPath.has(String(fn.name).toLowerCase())) {
+        continue;
+      }
+      let reason;
+      if (hygiene === HYGIENE.BRAK) {
+        reason = "is missing SET search_path (add SET search_path = '' or SET search_path = public, pg_temp).";
+      } else if (hygiene === HYGIENE.BEZ_PG_TEMP) {
+        reason = "has SET search_path without pg_temp at the end (add pg_temp last, e.g. SET search_path = public, pg_temp, or use SET search_path = '').";
+      } else {
+        reason = "has pg_temp before other schemas in SET search_path (move pg_temp to the end, e.g. SET search_path = public, pg_temp).";
+      }
+      findings.push({
+        ruleId: 'supadrift/security-definer-missing-search-path',
+        level: 'error',
+        severity: 'high',
+        key: fn.key || fnLabel,
+        object: fnLabel,
+        file: fn.lastChangedIn || fn.createdIn || fn.declaredIn || null,
+        line: fn.lastChangedLine || fn.createdLine || fn.line || fn.declaredLine || 1,
+        message: 'SECURITY DEFINER function ' + fnLabel + ' ' + reason,
+      });
+    }
+  }
+
+  return {
+    migrationsDir: path.resolve(migrationsDir),
+    files: expected.files,
+    schemas,
+    counts: {
+      files: expected.files.length,
+      tables: tablesChecked,
+      policies: policiesChecked,
+      functions: functionsChecked,
+      findings: findings.length,
+      errors: findings.filter((f) => f.level === 'error').length,
+      warnings: findings.filter((f) => f.level === 'warning').length,
+    },
+    findings,
+  };
+}
+
+/**
+ * Build an OASIS SARIF 2.1.0 document from RLS audit findings.
+ *
+ * @param {ReturnType<typeof auditRlsMigrations>} audit
+ * @param {{ baseDir?: string, version?: string }} [opts]
+ */
+function buildRlsSarif(audit, opts = {}) {
+  const baseDir = opts.baseDir ? path.resolve(opts.baseDir) : process.cwd();
+  const version = opts.version || require('../package.json').version;
+  const fallbackFile = audit.files.length ? audit.files[audit.files.length - 1] : null;
+  const warnings = [];
+
+  const usedRules = [];
+  const ruleIndexById = new Map();
+  for (const f of audit.findings) {
+    if (!ruleIndexById.has(f.ruleId)) {
+      ruleIndexById.set(f.ruleId, usedRules.length);
+      usedRules.push(RLS_RULE_MAP.get(f.ruleId));
+    }
+  }
+
+  const relativeUri = (file) => {
+    const abs = path.resolve(audit.migrationsDir, file);
+    const rel = path.relative(baseDir, abs).split(path.sep).join('/');
+    if (rel.startsWith('..')) {
+      warnings.push('Path is outside baseDir: ' + rel);
+    }
+    return rel;
+  };
+
+  const results = audit.findings.map((f) => {
+    const file = f.file || fallbackFile;
+    const item = {
+      ruleId: f.ruleId,
+      ruleIndex: ruleIndexById.get(f.ruleId),
+      level: f.level,
+      message: { text: f.message },
+      partialFingerprints: { supadriftKey: fingerprintOf(f.ruleId, f.key) },
+    };
+    if (file) {
+      item.locations = [{
+        physicalLocation: {
+          artifactLocation: { uri: relativeUri(file) },
+          region: { startLine: Math.max(1, f.line || 1) },
+        },
+      }];
+    }
+    return item;
+  });
+
+  const doc = {
+    $schema: SARIF_SCHEMA,
+    version: '2.1.0',
+    runs: [{
+      tool: {
+        driver: {
+          name: 'supadrift',
+          version,
+          informationUri: INFO_URI,
+          rules: usedRules.map((r) => ({
+            id: r.id,
+            name: r.name,
+            shortDescription: { text: r.short },
+            fullDescription: { text: r.full },
+            defaultConfiguration: { level: r.defaultLevel },
+          })),
+        },
+      },
+      automationDetails: { id: 'supadrift/rls-audit/' + audit.schemas.join('+') },
+      results,
+    }],
+  };
+
+  return { doc, warnings, findingCount: results.length };
+}
+
+function renderRlsReport(audit) {
+  const lines = [];
+  lines.push('supadrift — RLS & Security Policy Audit');
+  lines.push('Migrations: ' + audit.migrationsDir + ' (' + audit.counts.files + ' file(s))');
+  lines.push('Checked: ' + audit.counts.tables + ' table(s), '
+    + audit.counts.policies + ' policy/policies, '
+    + audit.counts.functions + ' function(s)');
+  lines.push('');
+
+  if (audit.findings.length === 0) {
+    lines.push('CLEAN — 0 RLS or security policy issues found.');
+    return lines.join('\n');
+  }
+
+  for (const f of audit.findings) {
+    const loc = f.file ? (f.file + ':' + (f.line || 1)) : '(unknown file)';
+    lines.push('[' + f.level.toUpperCase() + '] [' + f.ruleId + '] ' + loc);
+    lines.push('  ' + f.message);
+  }
+  lines.push('');
+  lines.push('Summary: ' + audit.counts.findings + ' finding(s) ('
+    + audit.counts.errors + ' error(s), ' + audit.counts.warnings + ' warning(s)).');
+  return lines.join('\n');
+}
+
+module.exports = {
+  RLS_RULES,
+  auditRlsMigrations,
+  buildRlsSarif,
+  renderRlsReport,
+  isAlwaysTrueExpr,
+};
