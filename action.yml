@@ -61,7 +61,8 @@ runs:
       run: |
         set +e
         OUT_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/supadrift-output.XXXXXX")"
-        trap 'rm -f "$OUT_FILE"' EXIT
+        SARIF_TMP=""
+        trap 'rm -f "$OUT_FILE" "$SARIF_TMP"' EXIT
 
         ARGS=("--migrations" "$INPUT_PATH")
         IFS=',' read -ra SCHEMA_LIST <<< "$INPUT_SCHEMAS"
@@ -78,17 +79,20 @@ runs:
         fi
 
         ARGS+=("--format" "$INPUT_FORMAT")
-        if [ -n "$INPUT_SARIF_FILE" ]; then
-          ARGS+=("--sarif" "$INPUT_SARIF_FILE")
+        SARIF_PATH="$INPUT_SARIF_FILE"
+        if [ -z "$SARIF_PATH" ]; then
+          SARIF_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/supadrift-sarif.XXXXXX")"
+          SARIF_PATH="$SARIF_TMP"
         fi
+        ARGS+=("--sarif" "$SARIF_PATH")
 
         node "${{ github.action_path }}/bin/supadrift.js" "${ARGS[@]}" > "$OUT_FILE"
         EXIT_CODE=$?
         cat "$OUT_FILE"
 
         FINDINGS_COUNT=0
-        if [ -f "$INPUT_SARIF_FILE" ]; then
-          FINDINGS_COUNT=$(node -e "const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log((d.runs && d.runs[0] && d.runs[0].results ? d.runs[0].results.length : 0));" "$INPUT_SARIF_FILE" 2>/dev/null || echo 0)
+        if [ -f "$SARIF_PATH" ]; then
+          FINDINGS_COUNT=$(node -e "const d = JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')); console.log((d.runs && d.runs[0] && d.runs[0].results ? d.runs[0].results.length : 0));" "$SARIF_PATH" 2>/dev/null || echo 0)
         fi
 
         echo "findings_count=$FINDINGS_COUNT" >> "$GITHUB_OUTPUT"

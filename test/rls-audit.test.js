@@ -286,3 +286,103 @@ test('RLS audit: allowSearchPath accepts a bare function name and a compact sign
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('RLS audit: omitted write predicates default to true and are reported', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_omit.sql': [
+      'CREATE TABLE public.docs (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.docs ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "docs_insert_open" ON public.docs FOR INSERT TO authenticated;',
+      'CREATE POLICY "docs_delete_open" ON public.docs FOR DELETE TO anon;',
+      'CREATE POLICY "docs_update_open" ON public.docs FOR UPDATE TO authenticated;',
+    ].join('\n'),
+  });
+
+  const audit = auditRlsMigrations(dir);
+  const perm = audit.findings.filter((f) => f.ruleId === 'supadrift/rls-permissive-write');
+  assert.equal(perm.length, 3, JSON.stringify(perm, null, 2));
+  assert.ok(perm.some((f) => /docs_insert_open/.test(f.object)));
+  assert.ok(perm.some((f) => /docs_delete_open/.test(f.object)));
+  assert.ok(perm.some((f) => /docs_update_open/.test(f.object)));
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('RLS audit: RESET search_path reopens a SECURITY DEFINER finding at the RESET line', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_fn.sql': [
+      'CREATE TABLE public.ok (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.ok ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "ok_read" ON public.ok FOR SELECT TO authenticated USING (true);',
+      "CREATE FUNCTION public.guard() RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$ BEGIN END; $$;",
+    ].join('\n'),
+    '20260102000000_reset.sql': [
+      'ALTER FUNCTION public.guard() SET work_mem = "64MB";',
+      'ALTER FUNCTION public.guard() RESET search_path;',
+    ].join('\n'),
+  });
+
+  const audit = auditRlsMigrations(dir);
+  const fn = audit.findings.find((f) => f.ruleId === 'supadrift/security-definer-missing-search-path');
+  assert.ok(fn, JSON.stringify(audit.findings, null, 2));
+  assert.equal(fn.file, '20260102000000_reset.sql');
+  assert.equal(fn.line, 2);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('RLS audit: unrelated ALTER FUNCTION SET does not move the search_path finding', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_fn.sql': [
+      'CREATE TABLE public.ok (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.ok ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "ok_read" ON public.ok FOR SELECT TO authenticated USING (true);',
+      'CREATE FUNCTION public.guard() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN END; $$;',
+    ].join('\n'),
+    '20260102000000_workmem.sql': [
+      'ALTER FUNCTION public.guard() SET work_mem = "64MB";',
+    ].join('\n'),
+  });
+
+  const audit = auditRlsMigrations(dir);
+  const fn = audit.findings.find((f) => f.ruleId === 'supadrift/security-definer-missing-search-path');
+  assert.ok(fn, JSON.stringify(audit.findings, null, 2));
+  assert.equal(fn.file, '20260101000000_fn.sql');
+  assert.equal(fn.line, 4);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('RLS audit: zero-policy findings point at later ENABLE RLS or DROP POLICY', () => {
+  const enabledLater = makeTempMigrations({
+    '20260101000000_create.sql': [
+      'CREATE TABLE public.locked (id uuid PRIMARY KEY);',
+    ].join('\n'),
+    '20260102000000_enable.sql': [
+      'ALTER TABLE public.locked ENABLE ROW LEVEL SECURITY;',
+    ].join('\n'),
+  });
+  const later = auditRlsMigrations(enabledLater);
+  const enabled = later.findings.find((f) => f.ruleId === 'supadrift/rls-no-policies');
+  assert.ok(enabled, JSON.stringify(later.findings, null, 2));
+  assert.equal(enabled.file, '20260102000000_enable.sql');
+  assert.equal(enabled.line, 1);
+  fs.rmSync(enabledLater, { recursive: true, force: true });
+
+  const dropped = makeTempMigrations({
+    '20260101000000_create.sql': [
+      'CREATE TABLE public.locked (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.locked ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "locked_read" ON public.locked FOR SELECT TO authenticated USING (true);',
+    ].join('\n'),
+    '20260102000000_drop.sql': [
+      'DROP POLICY "locked_read" ON public.locked;',
+    ].join('\n'),
+  });
+  const afterDrop = auditRlsMigrations(dropped);
+  const gone = afterDrop.findings.find((f) => f.ruleId === 'supadrift/rls-no-policies');
+  assert.ok(gone, JSON.stringify(afterDrop.findings, null, 2));
+  assert.equal(gone.file, '20260102000000_drop.sql');
+  assert.equal(gone.line, 1);
+  fs.rmSync(dropped, { recursive: true, force: true });
+});

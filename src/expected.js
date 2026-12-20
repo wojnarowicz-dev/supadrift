@@ -361,6 +361,8 @@ function onCreateTable(st, ctx, i) {
     declared: true,
     createdIn: ctx.file,
     createdLine: st.line,
+    lastPolicyFile: null,
+    lastPolicyLine: 0,
     touched: [],
     ops: [],
   });
@@ -373,7 +375,8 @@ function ensureTable(ctx, schema, name) {
     tb = {
       key, schema: schema || 'public', name,
       rls: false, force: false,
-      declared: false, createdIn: null, createdLine: 0, touched: [], ops: [],
+      declared: false, createdIn: null, createdLine: 0,
+      lastPolicyFile: null, lastPolicyLine: 0, touched: [], ops: [],
     };
     ctx.tables.set(key, tb);
   }
@@ -503,6 +506,7 @@ function onCreatePolicy(st, ctx, i) {
   readPolicyClauses(t, i, ctx, pol);
   ctx.stats.policies++;
   ctx.policies.set(pol.key, pol);
+  markTablePolicyChange(ctx, pol.schema, pol.table, st);
 }
 
 const POLICY_CLAUSE_STOP = ['using', 'with'];
@@ -571,6 +575,7 @@ function onAlterPolicy(st, ctx, i) {
       pol.lastChangedIn = ctx.file;
       pol.lastChangedLine = st.line;
       ctx.policies.set(pol.key, pol);
+      markTablePolicyChange(ctx, schema, qn.name, st);
     }
     return;
   }
@@ -589,6 +594,7 @@ function onAlterPolicy(st, ctx, i) {
   readPolicyClauses(t, i, ctx, pol);
   pol.lastChangedIn = ctx.file;
   pol.lastChangedLine = st.line;
+  markTablePolicyChange(ctx, schema, qn.name, st);
 }
 
 function onDropPolicy(st, ctx, i) {
@@ -602,6 +608,14 @@ function onDropPolicy(st, ctx, i) {
   const qn = readQualifiedName(t, i);
   if (!qn) return;
   ctx.policies.delete(policyKey(qn.schema || 'public', qn.name, name));
+  markTablePolicyChange(ctx, qn.schema || 'public', qn.name, st);
+}
+
+function markTablePolicyChange(ctx, schema, table, st) {
+  const tb = ctx.tables.get(tableKey(schema, table));
+  if (!tb) return;
+  tb.lastPolicyFile = ctx.file;
+  tb.lastPolicyLine = st.line;
 }
 
 // --- DROP FUNCTION ----------------------------------------------------------
@@ -1035,13 +1049,13 @@ function onAlter(st, ctx) {
   const settings = readFunctionSettings(t, i);
   let mutated = false;
   if (settings.size) {
-    mutated = true;
     for (const key of keys) {
       const f = ctx.functions.get(key);
       if (!f) continue;
       for (const [name, val] of settings) f.settings.set(name, val);
       if (settings.has('search_path')) f.searchPath = settings.get('search_path').values;
     }
+    if (settings.has('search_path')) mutated = true;
   }
   if (findSeq(t, i, ['reset', 'all']) !== -1) {
     mutated = true;
@@ -1049,6 +1063,14 @@ function onAlter(st, ctx) {
       const f = ctx.functions.get(key);
       if (!f) continue;
       f.settings = new Map();
+      f.searchPath = null;
+    }
+  } else if (findSeq(t, i, ['reset', 'search_path']) !== -1) {
+    mutated = true;
+    for (const key of keys) {
+      const f = ctx.functions.get(key);
+      if (!f) continue;
+      f.settings.delete('search_path');
       f.searchPath = null;
     }
   }

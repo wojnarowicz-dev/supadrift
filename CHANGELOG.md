@@ -10,6 +10,7 @@ CLI and documentation polish. The package version is unchanged.
 * `--rls`, the GitHub Action, and the MCP `supadrift_rls_audit` tool read `allowNoPolicy` and `allowSearchPath` from `supadrift.json`. Search-path exceptions accept a bare function name and a compact signature key, matching the existing checker.
 * The GitHub Action `fail-on-findings` input fails the job when SARIF findings are present in both `rls` and `drift` modes. `--rls --format sarif` still exits `1` when findings exist.
 * Drift mode `--format sarif` still writes the `--fix` repair migration when both flags are passed.
+* Offline RLS audit treats an omitted applicable `USING` or `WITH CHECK` as true, reports `ALTER FUNCTION ... RESET search_path`, keeps SARIF locations on the statement that left a `SECURITY DEFINER` function unsafe, and anchors zero-policy findings to the later `ENABLE ROW LEVEL SECURITY` or `DROP POLICY`. The GitHub Action still counts findings when `sarif-file` is empty.
 * `--version` and `-v` print the version from `package.json` and exit `0`.
 * `--help` and CLI error messages default to English. Polish is available with `--lang pl`, or when `LANG=pl*` and `--lang` is not passed. Polish help and errors now use diacritics.
 * Unknown options and unexpected positional arguments report a clear English message by default (`unexpected positional argument: (content omitted)`). The argument value is still never echoed.

@@ -70,7 +70,7 @@ function runAction(opts) {
   const work = makeTempDir('supadrift-action-');
   const outputFile = path.join(work, 'github-output.txt');
   fs.writeFileSync(outputFile, '', 'utf8');
-  const sarifFile = path.join(work, 'supadrift.sarif');
+  const sarifFile = opts.sarifFile === '' ? '' : path.join(work, 'supadrift.sarif');
   const script = extractActionRunScript();
   const env = Object.assign({}, process.env, {
     INPUT_PATH: opts.migrationsDir,
@@ -184,6 +184,55 @@ test('GitHub Action fail-on-findings fails the job in drift mode when findings e
     });
     assert.equal(allowed.status, 0, 'fail-on-findings false must keep a successful drift run green');
   } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('GitHub Action fail-on-findings still fails drift mode when sarif-file is empty', () => {
+  const project = makeTempDir('supadrift-action-empty-sarif-');
+  const migrations = path.join(project, 'migrations');
+  fs.mkdirSync(migrations);
+  fs.writeFileSync(path.join(migrations, '20260101000000_fn.sql'),
+    'CREATE FUNCTION public.only_in_migrations() RETURNS void LANGUAGE sql AS $$ SELECT 1; $$;\n',
+    'utf8');
+  const fake = writeFakeSupabase(project);
+  const work = makeTempDir('supadrift-action-empty-run-');
+  const outputFile = path.join(work, 'github-output.txt');
+  fs.writeFileSync(outputFile, '', 'utf8');
+
+  // The composite action talks to the database directly. Inject --via-cli so
+  // this offline test can drive drift mode through the same SARIF counting path.
+  const script = extractActionRunScript().replace(
+    'node "' + ROOT + '/bin/supadrift.js" "${ARGS[@]}"',
+    'node "' + ROOT + '/bin/supadrift.js" --via-cli --workdir "' + project + '" "${ARGS[@]}"'
+  );
+
+  try {
+    assert.match(script, /--via-cli/);
+    const r = spawnSync('bash', ['-c', script], {
+      encoding: 'utf8',
+      timeout: 30000,
+      cwd: project,
+      env: Object.assign({}, process.env, {
+        INPUT_PATH: migrations,
+        INPUT_MODE: 'drift',
+        INPUT_FORMAT: 'sarif',
+        INPUT_SARIF_FILE: '',
+        INPUT_FAIL_ON_FINDINGS: 'true',
+        INPUT_SCHEMAS: 'public',
+        GITHUB_OUTPUT: outputFile,
+        RUNNER_TEMP: work,
+        SUPADRIFT_SUPABASE_BIN: fake,
+        SUPADRIFT_DB_URL: undefined,
+        LANG: 'C',
+        LC_ALL: 'C',
+      }),
+    });
+    const output = fs.readFileSync(outputFile, 'utf8');
+    assert.notEqual(r.status, 0, 'stderr: ' + r.stderr + '\nstdout: ' + r.stdout);
+    assert.match(output, /findings_count=[1-9]/, 'empty sarif-file must still count drift findings; output: ' + output);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
     fs.rmSync(project, { recursive: true, force: true });
   }
 });

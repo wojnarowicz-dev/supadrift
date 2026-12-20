@@ -98,6 +98,84 @@ function lastTouch(tbl, kind) {
   return hits.length ? hits[hits.length - 1] : null;
 }
 
+function laterLocation(files, a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  const ai = files.indexOf(a.file);
+  const bi = files.indexOf(b.file);
+  if (ai !== bi) return ai > bi ? a : b;
+  return (a.line || 0) >= (b.line || 0) ? a : b;
+}
+
+function noPolicyLocation(tbl, files) {
+  const enable = lastTouch(tbl, 'enable rls');
+  const enableLoc = enable ? { file: enable.file, line: enable.line || 1 } : null;
+  const policyLoc = tbl.lastPolicyFile
+    ? { file: tbl.lastPolicyFile, line: tbl.lastPolicyLine || 1 }
+    : null;
+  const loc = laterLocation(files || [], enableLoc, policyLoc);
+  if (loc) return loc;
+  return {
+    file: tbl.createdIn || tbl.declaredIn || null,
+    line: tbl.createdLine || tbl.declaredLine || 1,
+  };
+}
+
+function predicatePresent(normalized, raw) {
+  return (normalized !== null && normalized !== undefined && String(normalized).trim() !== '')
+    || (raw !== null && raw !== undefined && String(raw).trim() !== '');
+}
+
+function writePredicates(cmd, pol) {
+  const hasUsing = predicatePresent(pol.using, pol.usingRaw);
+  const hasCheck = predicatePresent(pol.check, pol.checkRaw);
+  const usingTrueExpr = isAlwaysTrueExpr(pol.using || pol.usingRaw);
+  const checkTrueExpr = isAlwaysTrueExpr(pol.check || pol.checkRaw);
+  const out = {
+    usingTrue: false,
+    checkTrue: false,
+    usingOmitted: false,
+    checkOmitted: false,
+  };
+
+  if (cmd === 'insert') {
+    // INSERT policies use WITH CHECK only. An omitted WITH CHECK defaults to true.
+    if (!hasCheck) {
+      out.checkTrue = true;
+      out.checkOmitted = true;
+    } else {
+      out.checkTrue = checkTrueExpr;
+    }
+    return out;
+  }
+
+  if (cmd === 'delete') {
+    if (!hasUsing) {
+      out.usingTrue = true;
+      out.usingOmitted = true;
+    } else {
+      out.usingTrue = usingTrueExpr;
+    }
+    return out;
+  }
+
+  // UPDATE and ALL use USING for existing rows. WITH CHECK defaults to USING
+  // when omitted, and to true when both clauses are omitted.
+  if (!hasUsing) {
+    out.usingTrue = true;
+    out.usingOmitted = true;
+  } else {
+    out.usingTrue = usingTrueExpr;
+  }
+  if (!hasCheck) {
+    out.checkTrue = !hasUsing ? true : usingTrueExpr;
+    out.checkOmitted = !hasUsing;
+  } else {
+    out.checkTrue = checkTrueExpr;
+  }
+  return out;
+}
+
 function fingerprintOf(ruleId, key) {
   return crypto.createHash('sha256')
     .update(ruleId + String.fromCharCode(31) + key)
@@ -161,14 +239,15 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
       if (tablePolicies.length === 0
         && !allowNoPolicy.has(fullName.toLowerCase())
         && !allowNoPolicy.has(String(tbl.name).toLowerCase())) {
+        const loc = noPolicyLocation(tbl, expected.files);
         findings.push({
           ruleId: 'supadrift/rls-no-policies',
           level: 'warning',
           severity: 'medium',
           key: fullName,
           object: fullName,
-          file: tbl.createdIn || tbl.declaredIn || null,
-          line: tbl.createdLine || tbl.declaredLine || 1,
+          file: loc.file,
+          line: loc.line,
           message: 'Table ' + fullName + ' has Row Level Security enabled with 0 policies defined '
             + '(all non-bypass queries will be silently denied).',
         });
@@ -190,12 +269,13 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
     const exposed = roles.filter((r) => EXPOSED_ROLES.has(r));
     if (exposed.length === 0) continue;
 
-    const usingTrue = isAlwaysTrueExpr(pol.using || pol.usingRaw);
-    const checkTrue = isAlwaysTrueExpr(pol.check || pol.checkRaw);
+    const predicates = writePredicates(cmd, pol);
+    const usingTrue = predicates.usingTrue;
+    const checkTrue = predicates.checkTrue;
 
     const clauses = [];
-    if (usingTrue) clauses.push('USING (true)');
-    if (checkTrue) clauses.push('WITH CHECK (true)');
+    if (usingTrue) clauses.push(predicates.usingOmitted ? 'an omitted USING clause (defaults to true)' : 'USING (true)');
+    if (checkTrue) clauses.push(predicates.checkOmitted ? 'an omitted WITH CHECK clause (defaults to true)' : 'WITH CHECK (true)');
 
     if (clauses.length > 0) {
       const fullName = pol.schema + '.' + pol.table;
