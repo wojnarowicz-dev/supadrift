@@ -99,7 +99,9 @@ test('release workflow publishes with OIDC and no stored npm token', () => {
   assert.match(workflow, /npm install -g npm@latest/);
   assert.match(workflow, /npm ci --ignore-scripts/);
   assert.match(workflow, /npm publish --provenance --access public/);
-  assert.doesNotMatch(workflow, /NODE_AUTH_TOKEN/);
+  assert.match(workflow, /sed -i '\/_authToken\/d'/);
+  assert.match(workflow, /--tag next/);
+  assert.doesNotMatch(workflow, /\$\{\{\s*secrets\./);
 });
 
 test('nazwa z npx jest kluczem w bin', () => {
