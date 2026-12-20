@@ -1,0 +1,14 @@
+{
+  "name": "supadrift",
+  "owner": {
+    "name": "wojnarowicz-dev"
+  },
+  "description": "Read-only Supabase permission drift and RLS audit.",
+  "plugins": [
+    {
+      "name": "supadrift",
+      "source": "./",
+      "description": "Compare SQL migration permissions with a live Supabase database, and audit RLS offline."
+    }
+  ]
+}

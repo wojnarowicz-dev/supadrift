@@ -1,0 +1,65 @@
+# Publish supadrift to npm with Trusted Publishing (OIDC).
+# No npm token is stored in the repository or in GitHub secrets.
+# Configure the trusted publisher on npmjs.com for this workflow filename.
+
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Ensure npm >= 11.5.1
+        run: |
+          npm install -g npm@latest
+          NPM_VERSION="$(npm -v)"
+          echo "npm ${NPM_VERSION}"
+          node -e '
+            const version = process.argv[1];
+            const [major, minor, patch] = version.split(".").map((part) => parseInt(part, 10));
+            const ok = major > 11
+              || (major === 11 && minor > 5)
+              || (major === 11 && minor === 5 && patch >= 1);
+            if (!ok) {
+              console.error("npm " + version + " is older than 11.5.1");
+              process.exit(1);
+            }
+          ' "$NPM_VERSION"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: npm test
+        run: npm test
+
+      - name: README gate
+        run: npm run gate
+
+      - name: Verify release tag matches package.json
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          TAG="${RELEASE_TAG#v}"
+          VERSION="$(node -p "require('./package.json').version")"
+          if [ "$TAG" != "$VERSION" ]; then
+            echo "Release tag '${RELEASE_TAG}' (normalized '${TAG}') does not match package.json version '${VERSION}'"
+            exit 1
+          fi
+          echo "Tag ${RELEASE_TAG} matches package.json ${VERSION}"
+
+      - name: Publish to npm
+        run: npm publish --provenance --access public

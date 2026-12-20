@@ -28,7 +28,7 @@ const ROOT = path.join(__dirname, '..');
 const BIN = path.join(ROOT, 'bin', 'supadrift.js');
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
-const PAGES = ['README.md', 'README.pl.md', 'docs/reference.md']
+const PAGES = ['README.md', 'README.pl.md', 'docs/reference.md', 'skills/supadrift/SKILL.md']
   .filter((f) => fs.existsSync(path.join(ROOT, f)));
 
 // `npx <nazwa>` — nazwa pakietu i to, co po niej stoi.
@@ -67,12 +67,39 @@ test('npx na stronie nazywa TEN pakiet', () => {
 });
 
 test('published pages stay isolated from private identifiers', () => {
-  const pages = ['README.md', 'README.pl.md', 'docs/reference.md', 'docs/demo.svg', 'CHANGELOG.md'];
+  const pages = [
+    'README.md', 'README.pl.md', 'docs/reference.md', 'docs/demo.svg', 'CHANGELOG.md',
+    'skills/supadrift/SKILL.md', '.claude-plugin/plugin.json', '.claude-plugin/marketplace.json',
+    '.github/workflows/release.yml', 'package.json',
+  ];
   for (const page of pages) {
     const text = fs.readFileSync(path.join(ROOT, page), 'utf8');
     assert.doesNotMatch(text, /@gmail\.com/i, page + ': email address');
+    assert.doesNotMatch(text, /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i, page + ': email address');
     assert.doesNotMatch(text, /private project|prywatnego projektu/i, page + ': private project mention');
   }
+});
+
+test('plugin manifest version matches package.json', () => {
+  const plugin = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+  assert.equal(plugin.name, 'supadrift');
+  assert.equal(plugin.version, pkg.version);
+  assert.equal(plugin.license, 'MIT');
+  assert.equal(plugin.author && plugin.author.name, 'wojnarowicz-dev');
+  assert.equal(plugin.skills, './skills/supadrift');
+  assert.ok(fs.existsSync(path.join(ROOT, 'skills', 'supadrift', 'SKILL.md')));
+});
+
+test('release workflow publishes with OIDC and no stored npm token', () => {
+  const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+  assert.match(workflow, /types:\s*\[published\]/);
+  assert.match(workflow, /contents:\s*read/);
+  assert.match(workflow, /id-token:\s*write/);
+  assert.match(workflow, /registry-url:\s*'https:\/\/registry\.npmjs\.org'/);
+  assert.match(workflow, /npm install -g npm@latest/);
+  assert.match(workflow, /npm ci --ignore-scripts/);
+  assert.match(workflow, /npm publish --provenance --access public/);
+  assert.doesNotMatch(workflow, /NODE_AUTH_TOKEN/);
 });
 
 test('nazwa z npx jest kluczem w bin', () => {
