@@ -1,0 +1,10 @@
+{
+  "name": "supadrift",
+  "version": "0.3.0",
+  "description": "Read-only CLI that compares Supabase SQL migrations with live database permissions and audits RLS.",
+  "author": {
+    "name": "wojnarowicz-dev"
+  },
+  "license": "MIT",
+  "skills": "./skills/supadrift"
+}

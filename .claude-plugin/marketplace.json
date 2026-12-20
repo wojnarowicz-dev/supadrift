@@ -1,0 +1,13 @@
+{
+  "name": "supadrift",
+  "owner": {
+    "name": "wojnarowicz-dev"
+  },
+  "plugins": [
+    {
+      "name": "supadrift",
+      "source": "./",
+      "description": "Read-only CLI that compares Supabase SQL migrations with live database permissions and audits RLS."
+    }
+  ]
+}
