@@ -1,0 +1,48 @@
+# Publish to npm from a GitHub Release using Trusted Publishing (OIDC).
+# No npm token is stored. Configure the trusted publisher on npmjs.com for
+# this repository and the workflow filename release.yml.
+
+name: release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Ensure npm >= 11.5.1
+        run: npm install -g npm@latest
+
+      - name: Install
+        run: npm ci --ignore-scripts
+
+      - name: Test
+        run: npm test
+
+      - name: README gate
+        run: npm run gate
+
+      - name: Verify release tag matches package.json
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(node -p "require('./package.json').version")"
+          if [ "$tag" != "$version" ]; then
+            echo "Release tag ${GITHUB_REF_NAME} (normalized: ${tag}) does not match package.json version ${version}"
+            exit 1
+          fi
+
+      - name: Publish
+        run: npm publish --provenance --access public
