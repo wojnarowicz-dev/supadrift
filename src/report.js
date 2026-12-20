@@ -50,6 +50,8 @@ const TOKEN = {
   zdarzenia: { en: 'events', pl: 'zdarzenia' },
   stan: { en: 'state', pl: 'stan' },
   funkcja: { en: 'function', pl: 'funkcja' },
+  moment: { en: 'timing', pl: 'moment' },
+  poziom: { en: 'level', pl: 'poziom' },
   zdarzenie: { en: 'event', pl: 'zdarzenie' },
   jest: { en: 'present', pl: 'jest' },
   brak: { en: 'absent', pl: 'brak' },
@@ -93,6 +95,7 @@ function show(lang, value) {
   if (value == null) return '';
   const s = String(value);
   if (TOKEN[s]) return TOKEN[s][lang] || TOKEN[s].en;
+  if (lang !== 'pl' && s.includes('(nic)')) return s.split('(nic)').join('(none)');
   if (lang !== 'pl' && NOTE_TEXT[s]) return NOTE_TEXT[s];
   if (lang !== 'pl') {
     const grantAll = /^(GRANT|REVOKE) ON ALL ([A-Z]+) IN SCHEMA — obejmuje funkcje, ale nie jest modelowane wprost$/.exec(s);
@@ -451,7 +454,7 @@ function renderReport(ctx) {
       L.push('  ' + d.text);
       if (d.baseline.length) {
         L.push(tr(lang, '      new-table baseline: ', '      linia bazowa nowej tabeli: ')
-          + d.baseline.join('; '));
+          + d.baseline.map((entry) => show(lang, entry)).join('; '));
       }
       for (const r of d.roles) {
         L.push(tr(lang, '      role ', '      rola ') + r.role);
@@ -647,10 +650,10 @@ function renderReport(ctx) {
     for (const f of sd) {
       L.push('  ' + f.text + '     ' + show(lang, f.kind) + ' (' + show(lang, f.where) + ')');
       if (f.searchPathInMigrations !== null) {
-        L.push(tr(lang, '      migrations: ', '      migracje: ') + f.searchPathInMigrations);
+        L.push(tr(lang, '      migrations: ', '      migracje: ') + show(lang, f.searchPathInMigrations));
       }
       if (f.searchPathInDb !== null) {
-        L.push(tr(lang, '      database  : ', '      baza    : ') + f.searchPathInDb);
+        L.push(tr(lang, '      database  : ', '      baza    : ') + show(lang, f.searchPathInDb));
       }
       if (f.declaredIn) L.push(tr(lang, '      created in: ', '      utworzona w: ') + f.declaredIn);
       L.push(tr(lang, '      fix:', '      poprawka:'));
@@ -1064,7 +1067,7 @@ function renderFix(ctx) {
     L.push('-- ' + '-'.repeat(70));
     L.push('-- SEARCH_PATH: ' + f.text + '   (' + show(lang, f.kind) + ', ' + show(lang, f.where) + ')');
     if (f.searchPathInDb !== null) {
-      L.push(tr(lang, '-- currently in the database: ', '-- w bazie teraz: ') + f.searchPathInDb);
+      L.push(tr(lang, '-- currently in the database: ', '-- w bazie teraz: ') + show(lang, f.searchPathInDb));
     }
     L.push('-- ' + show(lang, f.suggestion.why));
     L.push(tr(lang,

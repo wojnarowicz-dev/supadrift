@@ -8,7 +8,7 @@
 
 **supadrift compares the permissions your SQL migrations describe with the permissions actually in force in a Supabase database.**
 
-Schema differs compare tables, columns, and indexes. supadrift compares who is allowed to do what: `GRANT`/`REVOKE` on functions, RLS policies, `SECURITY DEFINER` `search_path`, and table or column grants. It is read-only, independent of Supabase, and documented in full in [docs/reference.md](docs/reference.md).
+Schema diff tools compare tables, columns, and indexes. supadrift compares who is allowed to do what: `GRANT`/`REVOKE` on functions, RLS policies, `SECURITY DEFINER` `search_path`, and table or column grants. It is read-only, independent of Supabase, and documented in full in [docs/reference.md](docs/reference.md).
 
 Supabase Security Advisor looks only at the database. File-only linters look only at the migrations. The gap between those two views is a real class of bug: a `revoke` without a matching `grant`, a policy that exists only in production, or a `SECURITY DEFINER` function whose `search_path` both sides agree on and both get wrong.
 

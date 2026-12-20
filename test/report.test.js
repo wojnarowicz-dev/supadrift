@@ -108,3 +108,61 @@ test('library calls that omit lang stay in English', () => {
   assert.match(report, /IN BOTH, BUT DIFFERENT/);
   assert.doesNotMatch(report, /JEST W OBU/);
 });
+
+test('English report translates unset search_path, empty grants, and trigger labels', () => {
+  const c = ctx('en');
+  c.result.different = [];
+  c.intent = [];
+  c.secdef = [{
+    text: 'public.leak(uuid)',
+    kind: 'brak-search-path',
+    where: 'w obu',
+    searchPathInMigrations: '(nie ustawiony)',
+    searchPathInDb: '(nie ustawiony)',
+    declaredIn: '001.sql',
+    suggestion: { values: ['public', 'pg_temp'], why: 'ustawienie zalecane w dokumentacji Postgresa' },
+  }];
+  c.tableGrants = [{
+    text: 'public.notes',
+    baseline: ['anon=(nic)'],
+    roles: [{ role: 'anon', inMigrations: '(nic)', inDb: 'select' }],
+    columns: [],
+    declaredIn: '001.sql',
+  }];
+  c.triggerResult = {
+    onlyInMigrations: [],
+    onlyInDb: [],
+    different: [{
+      text: 'public.notes :: notes_touch',
+      declaredIn: '001.sql',
+      diffs: [
+        { what: 'moment', inMigrations: 'before', inDb: 'after', soft: false },
+        { what: 'poziom', inMigrations: 'row', inDb: 'statement', soft: false },
+      ],
+      def: {
+        name: 'notes_touch',
+        schema: 'public',
+        table: 'notes',
+        timing: 'before',
+        events: ['update'],
+        updateColumns: [],
+        level: 'row',
+        fn: 'public.touch',
+        whenRaw: null,
+      },
+    }],
+    manual: [],
+  };
+
+  const report = renderReport(c);
+  assert.match(report, /\(not set\)/);
+  assert.match(report, /anon=\(none\)/);
+  assert.match(report, /^\s+timing$/m);
+  assert.match(report, /^\s+level$/m);
+  assert.doesNotMatch(report, /\(nie ustawiony\)|\(nic\)|^\s+moment$|^\s+poziom$/m);
+
+  const fix = renderFix(c);
+  assert.match(fix, /\(not set\)/);
+  assert.match(fix, /timing: migrations=before/);
+  assert.doesNotMatch(fix, /\(nie ustawiony\)|moment:|poziom:/);
+});
