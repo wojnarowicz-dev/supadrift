@@ -122,7 +122,7 @@ jobs:
           sarif_file: supadrift.sarif
 ```
 
-Live drift against a database, with SARIF uploaded to code scanning, is in [`.github/workflows/example.yml`](.github/workflows/example.yml). Details: [docs/reference.md — In CI](docs/reference.md#in-ci).
+Live drift against a database, with SARIF uploaded to code scanning, is in [`examples/supadrift-workflow.yml`](examples/supadrift-workflow.yml). Details: [docs/reference.md — In CI](docs/reference.md#in-ci).
 
 ## MCP
 

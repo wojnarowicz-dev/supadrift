@@ -41,7 +41,7 @@ NIE MA KTO WOLAC  (1)
 
 ## CI
 
-Skopiuj [`.github/workflows/example.yml`](.github/workflows/example.yml) do
+Skopiuj [`examples/supadrift-workflow.yml`](examples/supadrift-workflow.yml) do
 repozytorium z migracjami. Zgłoszenia mogą trafić do GitHub code scanning
 przez `--sarif`; szczegóły są w [W CI](#w-ci). Testy tego repozytorium chodzą
 z [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
@@ -848,7 +848,7 @@ Raport w terminalu trzeba pamiętać uruchomić. Z SARIF-em wynik pojawia się
 To różnica między narzędziem, które trzeba pamiętać, a takim, które samo się
 odzywa.
 
-Gotowy plik do skopiowania: [`.github/workflows/example.yml`](.github/workflows/example.yml).
+Gotowy plik do skopiowania: [`examples/supadrift-workflow.yml`](examples/supadrift-workflow.yml).
 Skrót:
 
 ```yaml

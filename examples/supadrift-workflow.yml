@@ -1,0 +1,76 @@
+# supadrift in CI — findings go to the Security tab, not into the build result.
+#
+# Copy this file into your repository as .github/workflows/supadrift.yml and set
+# one secret: SUPADRIFT_DB_URL.
+#
+# BEFORE YOU TURN IT ON
+#
+# 1. This run CONNECTS TO YOUR DATABASE. Create a separate read-only role for it;
+#    docs/reference.md, "A read-only role", shows how. CONNECT is all it needs,
+#    because supadrift reads system catalogs only. Do not use the service key.
+#
+# 2. The secret goes in through `env`, never as an argument. supadrift refuses to
+#    start when it sees a connection string in argv: arguments end up in the run
+#    log, and in a public repository anyone can read that log.
+#
+# 3. Findings DO NOT fail the build. With `--sarif` they go to the Security tab
+#    and appear as annotations on the pull request. A fatal error (a migration
+#    that cannot be read, no connection) still exits 2 and fails the run, because
+#    "could not check" is not "checked and clean".
+#
+# 4. `--hide-target` keeps the host and project id out of the log. Leave it on in
+#    a public repository.
+
+name: supadrift
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Drift also appears when nobody pushes: someone changes a setting by hand in
+    # the dashboard and the repository does not know. So it runs on a clock too.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write   # upload-sarif needs it
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    # Skipped for pull requests from forks: they have no access to secrets, so the
+    # run would only fail on the missing connection string.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install supadrift
+        run: npm ci --omit=dev
+        working-directory: tools/supadrift   # adjust to where it sits in your repository
+
+      - name: Compare the migrations with the database
+        env:
+          SUPADRIFT_DB_URL: ${{ secrets.SUPADRIFT_DB_URL }}
+        run: |
+          node tools/supadrift/bin/supadrift.js \
+            --migrations supabase/migrations \
+            --sarif supadrift.sarif \
+            --sarif-base . \
+            --hide-target \
+            --no-fix
+
+      - name: Send the result to the Security tab
+        # `always()` on purpose: if supadrift failed AFTER writing the file, what it
+        # managed to find is still worth seeing.
+        if: always() && hashFiles('supadrift.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: supadrift.sarif
+          category: supadrift

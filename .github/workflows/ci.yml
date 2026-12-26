@@ -1,8 +1,8 @@
 # supadrift — continuous integration.
 #
 # Runs the test suite on the Node versions this package supports, on Ubuntu
-# and Windows. example.yml is the template consumers copy into their own
-# repositories; this file is the badge on the README.
+# and Windows. The template for your own repository is
+# examples/supadrift-workflow.yml; this file is the badge on the README.
 
 name: tests
 
