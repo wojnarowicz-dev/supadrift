@@ -1,12 +1,12 @@
 'use strict';
 
-// Polityki oraz tabelowy odpowiednik kontroli zamiaru.
+// Policies and the table counterpart of the intent check.
 //
-// Najtrudniejsza rzecz jest tu jedna i nie jest nia skladnia: Postgres NIE
-// przechowuje tekstu wyrazenia, tylko drzewo, i odtwarza tekst po swojemu.
-// Porownanie napis do napisu zglaszaloby rozjazd przy kazdej polityce.
-// Pierwszy blok testow pilnuje, zeby normalizacja zdejmowala to, co Postgres
-// dokłada sam, i ANI TROCHE wiecej.
+// The hardest thing here is one fact, and it is not syntax: Postgres does NOT
+// store the expression text, only a tree, and reconstructs the text in its
+// own way. A string-to-string comparison would report drift on every policy.
+// The first block of tests makes sure normalization strips what Postgres
+// adds itself, and NOT ONE BIT more.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -42,21 +42,21 @@ const polRow = (over) => Object.assign({
   roles: ['authenticated'], using_expr: null, check_expr: null,
 }, over);
 
-// --- normalizacja wyrazen ----------------------------------------------------
+// --- expression normalization -----------------------------------------------
 
-test('normalizacja zdejmuje to, co dokłada pg_get_expr', () => {
-  const pary = [
+test('normalization strips what pg_get_expr adds', () => {
+  const pairs = [
     ['(select auth.uid()) = user_id', '(( SELECT auth.uid() AS uid) = user_id)'],
     ['auth.uid() = user_id', '(auth.uid() = user_id)'],
     ['user_id = (select auth.uid())', '(user_id = ( SELECT auth.uid() AS uid))'],
     ['true', 'true'],
   ];
-  for (const [mig, db] of pary) {
+  for (const [mig, db] of pairs) {
     assert.equal(normalizeExpr(mig), normalizeExpr(db), mig);
   }
 });
 
-test('normalizacja NIE zaciera prawdziwej roznicy', () => {
+test('normalization does NOT erase a real difference', () => {
   assert.notEqual(normalizeExpr('status = 1'), normalizeExpr('status = 2'));
   assert.notEqual(normalizeExpr('a = user_id'), normalizeExpr('b = user_id'));
   assert.notEqual(normalizeExpr('true'), normalizeExpr('false'));
@@ -66,18 +66,18 @@ test('normalizacja NIE zaciera prawdziwej roznicy', () => {
   );
 });
 
-// --- czytanie CREATE POLICY --------------------------------------------------
+// --- reading CREATE POLICY --------------------------------------------------
 
-test('domyslne wartosci sa czytane tak, jak robi to Postgres', () => {
+test('default values are read the way Postgres does', () => {
   const e = expectedFrom({ '001.sql': 'create policy p on public.t using (true);' });
   const p = e.policies.get('public.t:p');
-  assert.equal(p.cmd, 'all', 'brak FOR znaczy ALL');
-  assert.deepEqual(p.roles, ['public'], 'brak TO znaczy public, czyli kazda rola');
-  assert.equal(p.permissive, true, 'brak AS znaczy PERMISSIVE');
+  assert.equal(p.cmd, 'all', 'missing FOR means ALL');
+  assert.deepEqual(p.roles, ['public'], 'missing TO means public, that is every role');
+  assert.equal(p.permissive, true, 'missing AS means PERMISSIVE');
   assert.equal(p.check, null);
 });
 
-test('pelna postac z cudzyslowem, wieloma rolami i with check', () => {
+test('full form with quotes, several roles, and with check', () => {
   const sql = [
     'create policy "reviews_write_own"',
     '  on public.reviews',
@@ -97,7 +97,7 @@ test('pelna postac z cudzyslowem, wieloma rolami i with check', () => {
   assert.match(p.usingRaw, /auth\.uid/);
 });
 
-test('drop policy if exists + create policy — wzorzec z tych migracji', () => {
+test('drop policy if exists + create policy — the pattern from these migrations', () => {
   const e = expectedFrom({
     '001.sql': 'create policy "x" on public.t for select to authenticated using (a = 1);',
     '002.sql': 'drop policy if exists "x" on public.t;\n'
@@ -107,7 +107,7 @@ test('drop policy if exists + create policy — wzorzec z tych migracji', () => 
   assert.equal(e.policies.get('public.t:x').using, normalizeExpr('a = 2'));
 });
 
-test('drop policy bez ponownego create usuwa polityke', () => {
+test('drop policy without a following create removes the policy', () => {
   const e = expectedFrom({
     '001.sql': 'create policy "x" on public.t using (true);',
     '002.sql': 'drop policy "x" on public.t;',
@@ -115,7 +115,7 @@ test('drop policy bez ponownego create usuwa polityke', () => {
   assert.equal(e.policies.size, 0);
 });
 
-test('drop table zabiera ze soba polityki', () => {
+test('drop table takes its policies with it', () => {
   const e = expectedFrom({
     '001.sql': 'create table public.t (id uuid);\n'
       + 'create policy "x" on public.t using (true);',
@@ -125,7 +125,7 @@ test('drop table zabiera ze soba polityki', () => {
   assert.equal(e.tables.size, 0);
 });
 
-test('rename tabeli przenosi polityki', () => {
+test('renaming a table moves its policies', () => {
   const e = expectedFrom({
     '001.sql': 'create table public.stara (id uuid);\n'
       + 'create policy "x" on public.stara using (true);',
@@ -134,7 +134,7 @@ test('rename tabeli przenosi polityki', () => {
   assert.deepEqual([...e.policies.keys()], ['public.nowa:x']);
 });
 
-test('CREATE POLICY w ciele funkcji nie jest instrukcja migracji', () => {
+test('CREATE POLICY inside a function body is not a migration statement', () => {
   const sql = [
     'create function public.f() returns void language plpgsql as $$',
     'begin',
@@ -145,7 +145,7 @@ test('CREATE POLICY w ciele funkcji nie jest instrukcja migracji', () => {
   assert.equal(expectedFrom({ '001.sql': sql }).policies.size, 0);
 });
 
-// --- porownanie --------------------------------------------------------------
+// --- comparison -------------------------------------------------------------
 
 async function cmp(files, rows, opts) {
   const e = expectedFrom(files);
@@ -153,7 +153,7 @@ async function cmp(files, rows, opts) {
   return { e, a, result: comparePolicies(e.policies, a, opts) };
 }
 
-test('polityka zapisana inaczej, ale znaczaca to samo, nie jest rozjazdem', async () => {
+test('a policy written differently but meaning the same is not drift', async () => {
   const { result } = await cmp(
     { '001.sql': 'create policy "p" on public.t for select to authenticated using ((select auth.uid()) = user_id);' },
     [polRow({ using_expr: '(( SELECT auth.uid() AS uid) = user_id)' })]
@@ -161,7 +161,7 @@ test('polityka zapisana inaczej, ale znaczaca to samo, nie jest rozjazdem', asyn
   assert.equal(total(result), 0);
 });
 
-test('inna rola to twardy rozjazd', async () => {
+test('a different role is hard drift', async () => {
   const { result } = await cmp(
     { '001.sql': 'create policy "p" on public.t for select to authenticated using (true);' },
     [polRow({ roles: ['anon', 'authenticated'], using_expr: 'true' })]
@@ -172,7 +172,7 @@ test('inna rola to twardy rozjazd', async () => {
   assert.equal(d.soft, false);
 });
 
-test('inne polecenie i inny rodzaj to twarde rozjazdy', async () => {
+test('a different command and a different kind are hard drifts', async () => {
   const { result } = await cmp(
     { '001.sql': 'create policy "p" on public.t as restrictive for update to authenticated using (true);' },
     [polRow({ cmd: 'r', permissive: true, using_expr: 'true' })]
@@ -181,7 +181,7 @@ test('inne polecenie i inny rodzaj to twarde rozjazdy', async () => {
   assert.deepEqual(kinds, ['polecenie', 'rodzaj']);
 });
 
-test('brak WITH CHECK po jednej stronie to twardy rozjazd, nie miekki', async () => {
+test('missing WITH CHECK on one side is hard drift, not soft', async () => {
   const { result } = await cmp(
     { '001.sql': 'create policy "p" on public.t for select to authenticated using (true) with check (true);' },
     [polRow({ using_expr: 'true', check_expr: null })]
@@ -193,7 +193,7 @@ test('brak WITH CHECK po jednej stronie to twardy rozjazd, nie miekki', async ()
   assert.deepEqual([d[0].inMigrations, d[0].inDb], ['jest', 'brak']);
 });
 
-test('rozna tresc wyrazenia jest zgloszona jako miekka', async () => {
+test('different expression text is reported as soft', async () => {
   const { result } = await cmp(
     { '001.sql': 'create policy "p" on public.t for select to authenticated using (status = 1);' },
     [polRow({ using_expr: '(status = 2)' })]
@@ -203,7 +203,7 @@ test('rozna tresc wyrazenia jest zgloszona jako miekka', async () => {
   assert.equal(d.soft, true);
 });
 
-test('--no-policy-expr wycisza sama tresc, a reszta zostaje', async () => {
+test('--no-policy-expr silences only the text, and the rest stays', async () => {
   const { result } = await cmp(
     { '001.sql': 'create policy "p" on public.t for select to authenticated using (status = 1);' },
     [polRow({ using_expr: '(status = 2)' })],
@@ -212,7 +212,7 @@ test('--no-policy-expr wycisza sama tresc, a reszta zostaje', async () => {
   assert.equal(total(result), 0);
 });
 
-test('trzy kategorie dla polityk', async () => {
+test('three categories for policies', async () => {
   const { result } = await cmp(
     { '001.sql': 'create policy "tylko_w_plikach" on public.t using (true);' },
     [polRow({ name: 'tylko_w_bazie', using_expr: 'true' })]
@@ -222,7 +222,7 @@ test('trzy kategorie dla polityk', async () => {
   assert.equal(result.different.length, 0);
 });
 
-// --- RLS bez polityk ---------------------------------------------------------
+// --- RLS without policies ---------------------------------------------------
 
 async function bare(files, tableRows, polRows, allow) {
   const e = expectedFrom(files);
@@ -235,7 +235,7 @@ const tabRow = (name, over) => Object.assign({
   schema: 'public', name, rls: true, force_rls: false, kind: 'r', owner: 'postgres',
 }, over);
 
-test('RLS wlaczone i zero polityk zglasza sie po obu stronach', async () => {
+test('RLS enabled and zero policies is reported on both sides', async () => {
   const f = await bare(
     {
       '001.sql': 'create table public.rate_limits (id uuid);\n'
@@ -248,7 +248,7 @@ test('RLS wlaczone i zero polityk zglasza sie po obu stronach', async () => {
   assert.equal(f[0].where, 'w obu');
 });
 
-test('tabela z polityka milczy', async () => {
+test('a table with a policy stays silent', async () => {
   const f = await bare(
     {
       '001.sql': 'create table public.t (id uuid);\n'
@@ -260,7 +260,7 @@ test('tabela z polityka milczy', async () => {
   assert.deepEqual(f, []);
 });
 
-test('tabela bez RLS nie jest przypadkiem tej kontroli', async () => {
+test('a table without RLS is not a case for this check', async () => {
   const f = await bare(
     { '001.sql': 'create table public.t (id uuid);' },
     [tabRow('t', { rls: false })], []
@@ -268,18 +268,18 @@ test('tabela bez RLS nie jest przypadkiem tej kontroli', async () => {
   assert.deepEqual(f, []);
 });
 
-test('lista wyjatkow wycisza, i przyjmuje nazwe z schematem albo bez', async () => {
+test('the exception list silences, and accepts a name with or without a schema', async () => {
   const files = {
     '001.sql': 'create table public.rate_limits (id uuid);\n'
       + 'alter table public.rate_limits enable row level security;',
   };
-  for (const wpis of ['public.rate_limits', 'rate_limits', 'PUBLIC.RATE_LIMITS']) {
-    const f = await bare(files, [tabRow('rate_limits')], [], [wpis]);
-    assert.deepEqual(f, [], 'wyjatek podany jako ' + wpis);
+  for (const entry of ['public.rate_limits', 'rate_limits', 'PUBLIC.RATE_LIMITS']) {
+    const f = await bare(files, [tabRow('rate_limits')], [], [entry]);
+    assert.deepEqual(f, [], 'exception given as ' + entry);
   }
 });
 
-test('wyjatek nie wycisza INNEJ tabeli w tym samym stanie', async () => {
+test('an exception does not silence a DIFFERENT table in the same state', async () => {
   const f = await bare(
     {
       '001.sql': 'create table public.rate_limits (id uuid);\n'
@@ -290,10 +290,10 @@ test('wyjatek nie wycisza INNEJ tabeli w tym samym stanie', async () => {
     [tabRow('rate_limits'), tabRow('nowa')], [], ['public.rate_limits']
   );
   assert.equal(f.length, 1);
-  assert.equal(f[0].text, 'public.nowa', 'nowa tabela w tym stanie musi sie odezwac sama');
+  assert.equal(f[0].text, 'public.nowa', 'the new table in this state must speak up on its own');
 });
 
-test('FORCE jest odnotowany, bo zmienia zasieg domkniecia', async () => {
+test('FORCE is recorded, because it changes the scope of the lock-down', async () => {
   const f = await bare(
     {
       '001.sql': 'create table public.t (id uuid);\n'
@@ -305,7 +305,7 @@ test('FORCE jest odnotowany, bo zmienia zasieg domkniecia', async () => {
   assert.equal(f[0].force, true);
 });
 
-test('polityka tylko w bazie: brak polityk widoczny jest juz tylko w migracjach', async () => {
+test('a policy only in the database: missing policies are visible only in migrations', async () => {
   const f = await bare(
     {
       '001.sql': 'create table public.t (id uuid);\n'

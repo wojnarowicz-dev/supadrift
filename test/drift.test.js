@@ -1,7 +1,7 @@
 'use strict';
 
-// Test odtwarza bezposrednio blad, dla ktorego supadrift powstal:
-// revoke bez grantu w migracji 20260901130000, naprawiony dopiero w 20260901150000.
+// This test reconstructs the bug that supadrift was written for:
+// a revoke without a grant in migration 20260901130000, fixed only in 20260901150000.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -16,7 +16,7 @@ const { assertReadOnly } = require('../src/db/readonly');
 const { argTypesFromTokens } = require('../src/signature');
 const { tokenize } = require('../src/tokenizer');
 
-// --- katalog migracji udajacy prawdziwy --------------------------------------
+// --- migration directory standing in for a real one -------------------------
 
 const FILES = {
   '20260829130000_rate_limits.sql': [
@@ -34,7 +34,7 @@ const FILES = {
     '  to service_role;',
   ].join('\n'),
 
-  // Migracja z bledem: revoke jest, grantu nie ma.
+  // Migration with the bug: the revoke is there, the grant is not.
   '20260901130000_rate_limit_release.sql': [
     'create or replace function public.release_rate_slot(p_user uuid, p_action text)',
     'returns void language plpgsql security definer as $$',
@@ -46,7 +46,7 @@ const FILES = {
     '  from public, anon, authenticated;',
   ].join('\n'),
 
-  // Naprawa.
+  // The repair.
   '20260901150000_release_rate_slot_grant.sql': [
     'revoke all     on function public.release_rate_slot(uuid, text)',
     '                 from public, anon, authenticated;',
@@ -63,7 +63,7 @@ function fixtureDir() {
   return dir;
 }
 
-// Baza: stan dzisiejszy, czyli JUZ PO naprawie — obie funkcje maja grant.
+// Database: today's state, AFTER the repair — both functions have the grant.
 const DB_ROWS = [
   {
     schema: 'public', name: 'take_rate_slot',
@@ -92,25 +92,25 @@ async function run(asOf) {
   }
 }
 
-// --- znana odpowiedz ---------------------------------------------------------
+// --- known answer -----------------------------------------------------------
 
-test('stan sprzed naprawy: revoke bez grantu daje rozjazd na release_rate_slot', async () => {
+test('state before the repair: revoke without a grant drifts on release_rate_slot', async () => {
   const { result } = await run('20260901140000');
 
-  assert.equal(total(result), 1, 'dokladnie jeden rozjazd');
+  assert.equal(total(result), 1, 'exactly one drift');
   assert.equal(result.different.length, 1);
 
   const d = result.different[0];
   assert.equal(d.text, 'public.release_rate_slot(uuid, text)');
   assert.deepEqual(d.roles, [{ role: 'service_role', kind: 'brak-w-migracji' }]);
 
-  // wskazanie na wlasciwy plik i wlasciwa linie
+  // points at the right file and the right line
   const last = d.touched[d.touched.length - 1];
   assert.equal(last.file, '20260901130000_rate_limit_release.sql');
   assert.equal(last.kind, 'revoke');
 });
 
-test('kontrola negatywna: po naprawie zero rozjazdow', async () => {
+test('negative control: after the repair there is zero drift', async () => {
   const { result } = await run(null);
   assert.equal(total(result), 0);
   assert.deepEqual(result.different, []);
@@ -118,26 +118,26 @@ test('kontrola negatywna: po naprawie zero rozjazdow', async () => {
   assert.deepEqual(result.onlyInMigrations, []);
 });
 
-test('zdrowa siostra take_rate_slot milczy w obu przebiegach', async () => {
+test('healthy sibling take_rate_slot stays silent in both runs', async () => {
   for (const asOf of ['20260901140000', null]) {
     const { result } = await run(asOf);
     const hits = [...result.different, ...result.onlyInDb, ...result.onlyInMigrations]
       .filter((x) => x.text.includes('take_rate_slot'));
-    assert.deepEqual(hits, [], 'take_rate_slot ma komplet revoke+grant, nie ma prawa sie zglosic');
+    assert.deepEqual(hits, [], 'take_rate_slot has a complete revoke+grant and must not be reported');
   }
 });
 
-test('revoke z samej migracji faktycznie zdejmuje public z modelu', async () => {
+test('a revoke from the migration itself actually removes public from the model', async () => {
   const { expected } = await run('20260901140000');
   const f = expected.functions.get('public.release_rate_slot(uuid,text)');
   assert.ok(f);
   const roles = [...f.acl.keys()].filter((r) => r !== OWNER);
-  assert.deepEqual(roles, [], 'po revoke od public nie zostaje NIKT poza wlascicielem');
+  assert.deepEqual(roles, [], 'after revoke from public nobody remains except the owner');
 });
 
-// --- trzy kategorie ----------------------------------------------------------
+// --- three categories -------------------------------------------------------
 
-test('kategoria: jest w migracji, nie ma w bazie', async () => {
+test('category: present in migrations, missing from the database', async () => {
   const dir = fixtureDir();
   try {
     const expected = buildExpected(dir, { schemas: ['public'] });
@@ -150,7 +150,7 @@ test('kategoria: jest w migracji, nie ma w bazie', async () => {
   }
 });
 
-test('kategoria: jest w bazie, nie ma w migracji', async () => {
+test('category: present in the database, missing from migrations', async () => {
   const dir = fixtureDir();
   try {
     const expected = buildExpected(dir, { schemas: ['public'] });
@@ -163,24 +163,24 @@ test('kategoria: jest w bazie, nie ma w migracji', async () => {
     const result = compare(expected.functions, actual.functions);
     assert.equal(result.onlyInDb.length, 1);
     assert.equal(result.onlyInDb[0].text, 'public.nieznana_funkcja()');
-    assert.deepEqual(result.onlyInDb[0].roles, ['public'], 'proacl NULL znaczy EXECUTE dla public');
+    assert.deepEqual(result.onlyInDb[0].roles, ['public'], 'proacl NULL means EXECUTE for public');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-// --- szczegoly ---------------------------------------------------------------
+// --- details ----------------------------------------------------------------
 
-test('podpis laczy sie mimo roznych zapisow argumentow', () => {
+test('signatures join despite different argument spellings', () => {
   assert.deepEqual(argTypesFromTokens(tokenize('p_user uuid, p_action text')), ['uuid', 'text']);
   assert.deepEqual(argTypesFromTokens(tokenize('uuid, text')), ['uuid', 'text']);
   assert.deepEqual(argTypesFromTokens(tokenize('p_a int, p_b timestamptz')),
     ['integer', 'timestamp with time zone']);
   assert.deepEqual(argTypesFromTokens(tokenize('out p_x int, p_y text')), ['text'],
-    'argument OUT nie wchodzi do podpisu');
+    'an OUT argument does not enter the signature');
 });
 
-test('proacl: pusty odbiorca to rola public, gwiazdka to opcja nadawania', () => {
+test('proacl: an empty grantee is the public role, a star is the grant option', () => {
   const bez = (x) => ({ grantee: x.grantee, execute: x.execute, grantOption: x.grantOption, grantor: x.grantor });
   assert.deepEqual(bez(parseAclItem('=X/postgres')),
     { grantee: '', execute: true, grantOption: false, grantor: 'postgres' });
@@ -191,7 +191,7 @@ test('proacl: pusty odbiorca to rola public, gwiazdka to opcja nadawania', () =>
     ['delete', 'insert', 'maintain', 'references', 'select', 'trigger', 'truncate', 'update']);
 });
 
-test('create or replace nie kasuje wczesniejszych nadan', () => {
+test('create or replace does not wipe earlier grants', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-cor-'));
   try {
     fs.writeFileSync(path.join(dir, '001.sql'),
@@ -208,7 +208,7 @@ test('create or replace nie kasuje wczesniejszych nadan', () => {
   }
 });
 
-test('to, czego parser nie modeluje, jest zgloszone, a nie przemilczane', () => {
+test('what the parser does not model is reported, not silently skipped', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-notes-'));
   try {
     fs.writeFileSync(path.join(dir, '001.sql'),
@@ -223,9 +223,9 @@ test('to, czego parser nie modeluje, jest zgloszone, a nie przemilczane', () => 
   }
 });
 
-// --- bezpieczenstwo ----------------------------------------------------------
+// --- security ---------------------------------------------------------------
 
-test('bramka odrzuca wszystko, co nie jest pojedynczym SELECT-em', () => {
+test('the gate rejects anything that is not a single SELECT', () => {
   const bad = [
     'grant execute on function public.f() to anon',
     'create function x() returns void as $$ $$',
@@ -240,14 +240,14 @@ test('bramka odrzuca wszystko, co nie jest pojedynczym SELECT-em', () => {
   assert.throws(() => assertReadOnly('delete from t'), /sends only SELECT/);
 });
 
-test('poswiadczenie w argumencie zatrzymuje program', () => {
+test('a credential in an argument stops the program', () => {
   const { refuseCredentialsInArgv } = require('../src/secrets');
   assert.throws(() => refuseCredentialsInArgv(['--db-url', 'postgresql://u:p@h/db']));
   assert.throws(() => refuseCredentialsInArgv(['--key=sb_secret_abcdef']));
   assert.doesNotThrow(() => refuseCredentialsInArgv(['--via-cli', '--only', 'rate_slot']));
 });
 
-test('zaciemnianie usuwa haslo z adresu i tokeny', () => {
+test('redaction removes the password from the URL and tokens', () => {
   const { registerSecret, redact } = require('../src/secrets');
   registerSecret('postgresql://supadrift_ro:TajneHaslo123@db.example.supabase.co:5432/postgres');
   const out = redact('blad: nie mozna polaczyc z postgresql://supadrift_ro:TajneHaslo123@db.example.supabase.co:5432/postgres (haslo TajneHaslo123)');
