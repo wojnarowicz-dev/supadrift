@@ -42,8 +42,14 @@ const HYGIENE = {
   PG_TEMP_NIE_OSTATNI: 'pg_temp-nie-na-koncu',
 };
 
+/** SET search_path = '' - the function resolves no unqualified name outside pg_catalog. */
+function isEmptyPath(searchPath) {
+  return !!searchPath && searchPath.length === 1 && searchPath[0] === '';
+}
+
 function classify(searchPath) {
   if (!searchPath || searchPath.length === 0) return HYGIENE.BRAK;
+  if (isEmptyPath(searchPath)) return null;
   const idx = searchPath.indexOf('pg_temp');
   if (idx === -1) return HYGIENE.BEZ_PG_TEMP;
   if (idx !== searchPath.length - 1) return HYGIENE.PG_TEMP_NIE_OSTATNI;
@@ -52,6 +58,7 @@ function classify(searchPath) {
 
 function fmt(searchPath) {
   if (!searchPath || !searchPath.length) return '(nie ustawiony)';
+  if (isEmptyPath(searchPath)) return "''";
   return searchPath.join(', ');
 }
 
@@ -77,6 +84,8 @@ function majorityPattern(functions, skipKey) {
     if (f.key === skipKey) continue;
     if (!f.securityDefiner) continue;
     if (classify(f.searchPath) !== null) continue;
+    // Pasting an empty path into another function breaks its unqualified names.
+    if (isEmptyPath(f.searchPath)) continue;
     const k = f.searchPath.join(', ');
     counts.set(k, (counts.get(k) || 0) + 1);
   }
