@@ -1,24 +1,25 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Obraz OCZEKIWANY — odtworzony z migracji na dysku
+// EXPECTED image — reconstructed from migrations on disk
 // ---------------------------------------------------------------------------
 //
-// Migracje czytamy po kolei, w porzadku nazw plikow, i odgrywamy je na modelu
-// uprawnien. Nie wykonujemy zadnego SQL — to czysta symulacja.
+// We read migrations in filename order and replay them on a privilege model.
+// We do not execute any SQL — this is a pure simulation.
 //
-// MODEL UPRAWNIEN DO FUNKCJI, bo tu siedzi caly blad, ktory chcemy lapac:
+// FUNCTION PRIVILEGE MODEL, because this is where the whole bug we want to
+// catch sits:
 //
-//   Postgres przy CREATE FUNCTION nadaje EXECUTE roli `public` z automatu.
-//   Kazda rola dziedziczy wtedy prawo wywolania PRZEZ `public` — service_role
-//   takze, choc nikt mu nic jawnie nie nadal.
+//   On CREATE FUNCTION, Postgres grants EXECUTE to role `public` automatically.
+//   Every role then inherits the right to call THROUGH `public` — including
+//   service_role, even though nobody granted it anything explicitly.
 //
-//   REVOKE ... FROM public zdejmuje to jednym ruchem WSZYSTKIM, ktorzy mieli
-//   je tylko ta droga. Jesli po takim revoke nie ma grantu dla konkretnej roli,
-//   funkcje moze wolac juz tylko jej wlasciciel.
+//   REVOKE ... FROM public removes that in one stroke from EVERYONE who had
+//   it only that way. If after such a revoke there is no grant for a specific
+//   role, only the function's owner can still call it.
 //
-// Dlatego revoke bez grantu nie jest literowka — jest zmiana stanu, ktora
-// nasz model musi odwzorowac tak samo jak baza.
+// So a revoke without a grant is not a typo — it is a state change that our
+// model must reproduce the same way the database does.
 
 const fs = require('fs');
 const path = require('path');
@@ -28,9 +29,9 @@ const {
 } = require('./signature');
 const { normalizeExpr } = require('./expr');
 
-const OWNER = '__owner__'; // wlasciciel: jest zawsze, po obu stronach, nie porownujemy
+const OWNER = '__owner__'; // owner: always present on both sides; we do not compare it
 
-/** Blad, po ktorym nie wolno wypisac raportu. Kod wyjscia 2, nie 0 i nie 1. */
+/** An error after which a report must not be printed. Exit code 2, not 0 and not 1. */
 function fatal(msg) {
   const e = new Error(msg);
   e.supadriftExit = 2;
@@ -44,10 +45,10 @@ function buildExpected(migrationsDir, opts = {}) {
   const lang = opts.lang === 'pl' ? 'pl' : 'en';
   const { t } = require('./lang');
 
-  // ODPORNOSC. Ponizsze sprawdzenia sa krytyczne, a nie ostrzegawcze, i to jest
-  // swiadoma decyzja. Narzedzie, ktore przy nieodczytanych migracjach wypisuje
-  // "czysto", jest gorsze od zadnego: mowi, ze sprawdzilo, a nie sprawdzilo nic.
-  // Wolimy awarie z kodem 2 niz zero z kodem 0.
+  // ROBUSTNESS. The checks below are fatal, not warnings, and that is a
+  // deliberate decision. A tool that prints "clean" when migrations could not
+  // be read is worse than none: it claims it checked, and it checked nothing.
+  // We prefer a failure with code 2 over zero findings with code 0.
   let all;
   try {
     all = fs.readdirSync(migrationsDir)
@@ -83,14 +84,14 @@ function buildExpected(migrationsDir, opts = {}) {
     try {
       sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
     } catch (e) {
-      // EACCES, EISDIR, plik zniknal w trakcie — kazdy z nich znaczy, ze tej
-      // migracji NIE PRZECZYTALISMY. Pominiecie jej po cichu falszowaloby wynik.
+      // EACCES, EISDIR, the file disappeared mid-run — each of these means we
+      // DID NOT READ this migration. Skipping it silently would falsify the result.
       damaged.push({ file, kind: 'nie-do-odczytania', text: e.code || e.message });
       continue;
     }
 
-    // Bajt zerowy w pliku SQL znaczy, ze to nie jest tekst, ktory ktos napisal:
-    // uciety zapis, zly kodek, plik binarny pod nazwa .sql.
+    // A zero byte in a SQL file means this is not text someone wrote:
+    // a truncated write, a wrong codec, a binary file under a .sql name.
     if (sql.indexOf(String.fromCharCode(0)) !== -1) {
       damaged.push({ file, kind: 'bajt-zerowy', text: t(lang, 'nulByte') });
       continue;
@@ -124,7 +125,7 @@ function buildExpected(migrationsDir, opts = {}) {
       damaged.map((u) => '  ' + u.file + '  [' + u.kind + '] ' + u.text).join('\n')));
   }
 
-  // Zostawiamy tylko interesujace nas schematy.
+  // Keep only the schemas we care about.
   for (const [k, f] of functions) if (!schemas.includes(f.schema)) functions.delete(k);
   for (const [k, t] of tables) if (!schemas.includes(t.schema)) tables.delete(k);
   for (const [k, p] of policies) if (!schemas.includes(p.schema)) policies.delete(k);
@@ -206,8 +207,8 @@ function onCreate(st, ctx) {
 
   const existing = ctx.functions.get(key);
   if (existing) {
-    // CREATE OR REPLACE nie rusza uprawnien — Postgres zachowuje istniejacy ACL.
-    // Ale ustawienia i tresc NADPISUJE, wiec te przepisujemy.
+    // CREATE OR REPLACE does not touch privileges — Postgres keeps the existing ACL.
+    // But it OVERWRITES settings and the body, so we rewrite those.
     existing.replacedIn.push(ctx.file);
     existing.declared = true;
     existing.returns = returns;
@@ -239,7 +240,7 @@ function onCreate(st, ctx) {
     lastChangedLine: st.line,
     replacedIn: [],
     owner: null,
-    // Domyslny ACL po CREATE: wlasciciel + PUBLIC.
+    // Default ACL after CREATE: owner + PUBLIC.
     acl: new Map([[OWNER, mkPriv()], ['public', mkPriv()]]),
     touched: [],
   });
@@ -250,10 +251,10 @@ function mkPriv(grantOption = false) {
 }
 
 /**
- * Typ zwracany. Potrzebny dla jednej rzeczy: funkcja zwracajaca `trigger`
- * albo `event_trigger` nie jest wolana wprost. Postgres sprawdza EXECUTE do niej
- * przy CREATE TRIGGER, a nie przy kazdym odpaleniu wyzwalacza — brak nadan
- * jest tam stanem normalnym i zgloszenie go byloby falszywym alarmem.
+ * Return type. Needed for one thing: a function that returns `trigger`
+ * or `event_trigger` is not called directly. Postgres checks EXECUTE on it
+ * at CREATE TRIGGER, not on every trigger firing — missing grants are the
+ * normal state there, and reporting them would be a false alarm.
  */
 function readReturns(t, from) {
   const idx = findWord(t, from, 'returns');
@@ -266,9 +267,9 @@ function readReturns(t, from) {
 }
 
 /**
- * Ustawienia przypiete do funkcji: SET nazwa = wartosc [, ...].
- * Interesuje nas glownie search_path, bo w funkcji SECURITY DEFINER decyduje
- * o tym, czyje obiekty zobaczy kod chodzacy z uprawnieniami wlasciciela.
+ * Settings attached to a function: SET name = value [, ...].
+ * We care mainly about search_path, because in a SECURITY DEFINER function
+ * it decides whose objects the code running with the owner's privileges will see.
  */
 function readFunctionSettings(t, from) {
   const settings = new Map();
@@ -312,7 +313,7 @@ function readFunctionSettings(t, from) {
   return settings;
 }
 
-/** Cialo funkcji — potrzebne wylacznie do zbudowania grafu wywolan w SQL. */
+/** Function body — needed only to build the SQL call graph. */
 function readBody(t) {
   const d = t.find((x) => x.t === 'dollar');
   if (d) return d.v;
@@ -321,18 +322,18 @@ function readBody(t) {
   return null;
 }
 
-// --- TABELE: RLS i FORCE ----------------------------------------------------
+// --- TABLES: RLS and FORCE --------------------------------------------------
 //
-// CREATE TABLE **nie wlacza** RLS. Tabela bez jawnego
-// `alter table ... enable row level security` jest otwarta dla kazdego, kto ma
-// do niej SELECT — a `anon` i `authenticated` maja go w Supabase z nadania na
-// schemacie public. To dlatego brak tej jednej linii w migracji jest cichym
-// otwarciem tabeli, a nie drobiazgiem stylistycznym.
+// CREATE TABLE does **not enable** RLS. A table without an explicit
+// `alter table ... enable row level security` is open to anyone who has
+// SELECT on it — and `anon` and `authenticated` have that in Supabase from
+// a grant on the public schema. That is why missing this one line in a
+// migration is a silent opening of the table, not a stylistic detail.
 //
-// FORCE to osobna rzecz i osobno ja trzymamy: RLS domyslnie NIE dotyczy
-// wlasciciela tabeli. Dopoki nie ma FORCE, polityki nie obowiazuja tego, kto
-// tabele stworzyl — zwykle roli `postgres`, ktora chodzi w migracjach
-// i w niejednym zadaniu utrzymaniowym.
+// FORCE is a separate thing and we track it separately: RLS by default does
+// NOT apply to the table owner. Until FORCE is set, policies do not bind
+// whoever created the table — usually the `postgres` role, which runs
+// migrations and more than one maintenance job.
 
 function tableKey(schema, name) {
   return (schema || 'public') + '.' + name;
@@ -354,8 +355,8 @@ function onCreateTable(st, ctx, i) {
   }
   ctx.tables.set(key, {
     key, schema, name: qn.name,
-    // CREATE TABLE nie wlacza RLS i nie ustawia FORCE. Zaden z tych stanow
-    // nie bierze sie sam — musi stac w migracji jawnie.
+    // CREATE TABLE does not enable RLS and does not set FORCE. Neither of
+    // these states appears on its own — it must be stated explicitly in a migration.
     rls: false,
     force: false,
     declared: true,
@@ -408,7 +409,7 @@ function onAlterTable(st, ctx, i) {
         old.touched.push({ file: ctx.file, line: st.line, kind: 'rename' });
         ctx.tables.set(old.key, old);
       }
-      // Polityki ida za tabela.
+      // Policies follow the table.
       for (const [pk, p] of [...ctx.policies]) {
         if (policyTableKey(p) !== oldKey) continue;
         ctx.policies.delete(pk);
@@ -420,11 +421,11 @@ function onAlterTable(st, ctx, i) {
     return;
   }
 
-  // ALTER TABLE ... ENABLE/DISABLE TRIGGER — wylaczony wyzwalacz istnieje,
-  // ale nie odpala sie; z punktu widzenia dzialania to to samo co jego brak.
+  // ALTER TABLE ... ENABLE/DISABLE TRIGGER — a disabled trigger exists
+  // but does not fire; from a runtime point of view that is the same as its absence.
   if (alterTableTrigger(st, ctx, schema, qn.name, i)) return;
 
-  // Kolejnosc ma znaczenie: NO FORCE zawiera w sobie FORCE.
+  // Order matters: NO FORCE contains FORCE.
   const enable = findSeq(t, i, ['enable', 'row', 'level', 'security']);
   const disable = findSeq(t, i, ['disable', 'row', 'level', 'security']);
   const noForce = findSeq(t, i, ['no', 'force', 'row', 'level', 'security']);
@@ -450,21 +451,21 @@ function onDropTable(st, ctx, i) {
   for (const tgt of list.items) {
     const key = tableKey(tgt.schema || 'public', tgt.name);
     ctx.tables.delete(key);
-    // Polityki znikaja razem z tabela — inaczej zostalyby jako duchy.
+    // Policies disappear with the table — otherwise they would remain as ghosts.
     for (const [pk, p] of ctx.policies) if (policyTableKey(p) === key) ctx.policies.delete(pk);
   }
 }
 
-// --- POLITYKI ---------------------------------------------------------------
+// --- POLICIES ---------------------------------------------------------------
 //
-// CREATE POLICY nazwa ON tabela [AS PERMISSIVE|RESTRICTIVE] [FOR polecenie]
-//   [TO role] [USING (wyrazenie)] [WITH CHECK (wyrazenie)]
+// CREATE POLICY name ON table [AS PERMISSIVE|RESTRICTIVE] [FOR command]
+//   [TO roles] [USING (expression)] [WITH CHECK (expression)]
 //
-// Domyslne wartosci sa tu wazniejsze niz zwykle, bo prawie nikt ich nie pisze,
-// a decyduja o zasiegu polityki:
-//   AS   -> PERMISSIVE  (polityki sumuja sie przez OR, nie zawezaja)
+// Defaults matter more than usual here, because almost nobody writes them,
+// and they decide the policy's reach:
+//   AS   -> PERMISSIVE  (policies combine with OR; they do not narrow)
 //   FOR  -> ALL
-//   TO   -> public      (czyli KAZDA rola, takze anon)
+//   TO   -> public      (that is EVERY role, including anon)
 
 function policyTableKey(p) {
   return p.schema + '.' + p.table;
@@ -525,7 +526,7 @@ function readPolicyClauses(t, i, ctx, pol) {
       i += 2; continue;
     }
     if (tk.v === 'rename' && t[i + 1] && t[i + 1].v === 'to') {
-      i += 2; continue; // obsluzone osobno w onAlterPolicy
+      i += 2; continue; // handled separately in onAlterPolicy
     }
     if (tk.v === 'to') {
       let end = i + 1;
@@ -660,8 +661,8 @@ function onGrantRevoke(st, ctx) {
     i += 3;
   }
 
-  // GRANT rola TO rola — czlonkostwo, nie uprawnienie do obiektu. Poznajemy
-  // po tym, ze nie ma slowa ON.
+  // GRANT role TO role — membership, not a privilege on an object. We
+  // recognize it by the absence of the word ON.
   const onIdx = findWord(t, i, 'on');
   if (onIdx === -1) return;
 
@@ -678,9 +679,9 @@ function onGrantRevoke(st, ctx) {
   i = onIdx + 1;
   const objWord = t[i] && t[i].t === 'word' && !t[i].q ? t[i].v : null;
 
-  // GRANT ... ON ALL {FUNCTIONS|TABLES|SEQUENCES} IN SCHEMA x — hurtowo,
-  // nie modelujemy. Musi byc sprawdzone PRZED gałezia tabel, bo inaczej
-  // `on all tables in schema storage` zostaloby wzięte za tabele o nazwie "all".
+  // GRANT ... ON ALL {FUNCTIONS|TABLES|SEQUENCES} IN SCHEMA x — bulk,
+  // not modelled. This must be checked BEFORE the table branch, otherwise
+  // `on all tables in schema storage` would be taken as a table named "all".
   if (objWord === 'all' && t[i + 1] && t[i + 1].t === 'word'
     && ['functions', 'routines', 'procedures', 'tables', 'sequences'].includes(t[i + 1].v)) {
     ctx.notes.push(note(st, ctx, 'hurtowe',
@@ -688,7 +689,7 @@ function onGrantRevoke(st, ctx) {
       + ' IN SCHEMA — obejmuje funkcje, ale nie jest modelowane wprost'));
     return;
   }
-  // Tabele. `ON TABLE t` oraz `ON t` (TABLE jest domyslnym rodzajem obiektu).
+  // Tables. `ON TABLE t` and `ON t` (TABLE is the default object kind).
   const NON_TABLE = ['sequence', 'database', 'schema', 'domain', 'type',
     'language', 'foreign', 'large', 'tablespace', 'parameter'];
   if (objWord === 'table' || (objWord && !NON_TABLE.includes(objWord)
@@ -697,7 +698,7 @@ function onGrantRevoke(st, ctx) {
   }
 
   if (objWord !== 'function' && objWord !== 'procedure' && objWord !== 'routine') {
-    return; // sekwencja, schemat, baza — nie nasz zakres
+    return; // sequence, schema, database — out of our scope
   }
   if (!execute && sawOtherPriv) return;
   i++;
@@ -717,8 +718,8 @@ function onGrantRevoke(st, ctx) {
   for (const tgt of objs.items) {
     const keys = resolveKeys(ctx.functions, tgt);
     if (keys.length === 0) {
-      // Uprawnienie do funkcji, ktorej CREATE nie ma w tym katalogu. Zapisujemy ja
-      // mimo to — jesli nie ma jej takze w bazie, to jest rozjazd wart zgloszenia.
+      // A privilege on a function whose CREATE is not in this directory. We still
+      // record it — if it is also missing from the database, that is drift worth reporting.
       const schema = tgt.schema || 'public';
       const key = sigKey(schema, tgt.name, tgt.argtypes);
       ctx.functions.set(key, {
@@ -762,19 +763,20 @@ function onGrantRevoke(st, ctx) {
   }
 }
 
-// --- WYZWALACZE -------------------------------------------------------------
+// --- TRIGGERS ---------------------------------------------------------------
 //
-// Funkcje wyzwalaczy widzielismy juz wczesniej — ale sama funkcja niczego nie
-// robi. Robi to PODPIECIE. `create trigger` moze zostac w jednym srodowisku
-// i nie ma po nim sladu w niczym, co dotad sprawdzalismy: funkcja jest po obu
-// stronach, uprawnienia sie zgadzaja, a wyzwalacz odpala sie tylko u jednego.
+// We already saw trigger functions earlier — but the function itself does
+// nothing. The ATTACHMENT does. `create trigger` can remain in one environment
+// with no trace in anything we checked so far: the function exists on both
+// sides, the privileges match, and the trigger fires for only one of them.
 //
-// Wyzwalacze zdarzeniowe (`create event trigger`) sa jeszcze gorsze, bo
-// wymagaja superusera. Na Supabase rola `postgres`, ktora wykonuje
-// `supabase db push`, superuserem NIE JEST — wiec takiego wyzwalacza nie da sie
-// wdrozyc migracja i sila rzeczy zaklada sie go recznie. Dokladnie tak powstal
-// `rls_guard` w sprawdzanym projekcie. To jest ta klasa rzeczy, ktora zyje
-// wylacznie w jednym srodowisku i o ktorej repozytorium nie wie nic.
+// Event triggers (`create event trigger`) are worse still, because they
+// require a superuser. On Supabase the `postgres` role that runs
+// `supabase db push` is NOT a superuser — so such a trigger cannot be
+// deployed by a migration and is necessarily created by hand. That is exactly
+// how `rls_guard` appeared in the project this tool was built for. This is
+// the class of things that live in only one environment and that the
+// repository knows nothing about.
 
 const TRIGGER_EVENTS = new Set(['insert', 'update', 'delete', 'truncate']);
 
@@ -802,8 +804,8 @@ function onCreateTrigger(st, ctx, i, isConstraint) {
     const ev = t[i].v;
     events.push(ev);
     i++;
-    // UPDATE OF kol1, kol2 — zawezenie do kolumn. Pominiete dawaloby
-    // "wyzwalacz jest w obu i taki sam", gdy w istocie odpala sie inaczej.
+    // UPDATE OF col1, col2 — a restriction to columns. Skipping it would
+    // report "the trigger is in both and the same" when in fact it fires differently.
     if (ev === 'update' && t[i] && t[i].t === 'word' && !t[i].q && t[i].v === 'of') {
       i++;
       for (;;) {
@@ -825,7 +827,7 @@ function onCreateTrigger(st, ctx, i, isConstraint) {
   i = qn.next;
   const schema = qn.schema || 'public';
 
-  // Domyslnie FOR EACH STATEMENT — Postgres tak przyjmuje, gdy nie napisano nic.
+  // Default is FOR EACH STATEMENT — Postgres assumes that when nothing is written.
   let level = 'statement';
   const forIdx = findSeq(t, i, ['for']);
   if (forIdx !== -1) {
@@ -925,7 +927,7 @@ function onAlterEventTrigger(st, ctx, i) {
   else if (findWord(t, i, 'enable') !== -1) et.enabled = 'O';
 }
 
-/** ALTER TABLE t {ENABLE|DISABLE} [REPLICA|ALWAYS] TRIGGER {nazwa|ALL|USER} */
+/** ALTER TABLE t {ENABLE|DISABLE} [REPLICA|ALWAYS] TRIGGER {name|ALL|USER} */
 function alterTableTrigger(st, ctx, schema, table, i) {
   const t = st.tokens;
   const trigIdx = findWord(t, i, 'trigger');
@@ -944,29 +946,29 @@ function alterTableTrigger(st, ctx, schema, table, i) {
   return true;
 }
 
-// --- NADANIA NA TABELACH ----------------------------------------------------
+// --- TABLE GRANTS -----------------------------------------------------------
 //
-// Rozni sie od funkcji dwoma rzeczami, i obie potrafia zmylic.
+// This differs from functions in two ways, and both can mislead.
 //
-// 1. CREATE TABLE NIE nadaje niczego roli `public` — inaczej niz CREATE FUNCTION.
-//    Za to w Supabase dziala ALTER DEFAULT PRIVILEGES, wiec nowa tabela dostaje
-//    nadania z pg_default_acl. Linii bazowej nie da sie odczytac z migracji;
-//    bierzemy ja z bazy przy porownaniu (patrz src/tablegrants.js).
+// 1. CREATE TABLE does NOT grant anything to role `public` — unlike CREATE FUNCTION.
+//    On Supabase, ALTER DEFAULT PRIVILEGES is in effect, so a new table gets
+//    grants from pg_default_acl. The baseline cannot be read from migrations;
+//    we take it from the database at comparison time (see src/tablegrants.js).
 //
-// 2. Nadania KOLUMNOWE (`grant select (a, b) on table t to r`) nie siedza
-//    w pg_class.relacl, tylko w pg_attribute.attacl. Model, ktory ich nie zna,
-//    zglosilby "migracja nadaje select roli anon, a baza nie" przy kazdej
-//    tabeli, ktora ich uzywa — czyli sklamalby akurat tam, gdzie uprawnienia
-//    sa najstaranniej dobrane.
+// 2. COLUMN grants (`grant select (a, b) on table t to r`) do not live
+//    in pg_class.relacl, but in pg_attribute.attacl. A model that does not
+//    know them would report "the migration grants select to role anon, the
+//    database does not" on every table that uses them — that is, it would
+//    lie exactly where privileges are most carefully chosen.
 //
-// REVOKE na poziomie tabeli zdejmuje TAKZE nadania kolumnowe: tak mowi
-// dokumentacja Postgresa i tak to odgrywamy.
+// A table-level REVOKE ALSO removes column grants: that is what the Postgres
+// documentation says, and that is how we replay it.
 
 const TABLE_PRIVS = new Set([
   'select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger', 'maintain',
 ]);
 
-/** Czyta liste uprawnien, razem z opcjonalnymi listami kolumn. */
+/** Reads a privilege list, including optional column lists. */
 function readPrivileges(t, from, to) {
   const items = [];
   let all = false;
@@ -1047,8 +1049,8 @@ function onAlter(st, ctx) {
   }
   const keys = resolveKeys(ctx.functions, { schema: qn.schema, name: qn.name, argtypes });
 
-  // ALTER FUNCTION ... SET search_path = ... — druga droga do tego samego stanu
-  // co SET w CREATE FUNCTION, wiec musi trafiac w to samo miejsce w modelu.
+  // ALTER FUNCTION ... SET search_path = ... — a second path to the same state
+  // as SET in CREATE FUNCTION, so it must land in the same place in the model.
   const settings = readFunctionSettings(t, i);
   let mutated = false;
   if (settings.size) {
@@ -1113,7 +1115,7 @@ function onDo(st, ctx) {
   }
 }
 
-// --- pomocnicze -------------------------------------------------------------
+// --- helpers ----------------------------------------------------------------
 
 function findWord(t, from, word) {
   let depth = 0;
@@ -1140,7 +1142,7 @@ function findSeq(t, from, words) {
   return -1;
 }
 
-/** Lista obiektow: nazwa[(argumenty)] [, ...] */
+/** Object list: name[(arguments)] [, ...] */
 function readObjectList(t, i) {
   const items = [];
   for (;;) {
@@ -1185,7 +1187,7 @@ function readRoleList(toks) {
   return out;
 }
 
-/** Zamienia cel (nazwa + opcjonalne argumenty) na klucze istniejacych funkcji. */
+/** Maps a target (name + optional arguments) onto keys of existing functions. */
 function resolveKeys(functions, tgt) {
   const schema = tgt.schema || 'public';
   if (tgt.argtypes !== null) {

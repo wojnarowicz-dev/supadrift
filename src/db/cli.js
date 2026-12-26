@@ -1,16 +1,16 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Sterownik: przez Supabase CLI (`supabase db query --linked`)
+// Driver: through the Supabase CLI (`supabase db query --linked`)
 // ---------------------------------------------------------------------------
 //
-// Sciezka wygodna, nie minimalna. Nie trzeba znac hasla do bazy — supadrift
-// nie widzi tu zadnego poswiadczenia, bo uzywa tego, ktore CLI ma juz u siebie.
-// Cena jest taka, ze to poswiadczenie jest silne (Management API), wiec do
-// stalego uzycia, a zwlaszcza do CI, lepsza jest rola tylko do odczytu
-// i sciezka bezposrednia. README mowi o tym w sekcji o polaczeniu.
+// The convenient path, not the minimal one. You do not need the database
+// password — supadrift sees no credential here, because it uses the one the
+// CLI already holds. The cost is that this credential is powerful (Management
+// API), so for regular use, and especially for CI, a read-only role and the
+// direct path are better. The README covers this in the Connecting section.
 //
-// Nasza bramka assertReadOnly() obowiazuje tak samo jak tam.
+// Our assertReadOnly() gate applies here the same way as there.
 
 const { spawnSync } = require('child_process');
 const fs = require('fs');
@@ -20,9 +20,10 @@ const { assertReadOnly } = require('./readonly');
 const { redact, ENV_KEYS } = require('../secrets');
 const { t } = require('../lang');
 
-// Podproces NIE POTRZEBUJE adresu bazy — chodzi wlasnym tokenem CLI. Dziedziczone
-// srodowisko oddaloby haslo obcej binarce, ktora nie ma z nim nic wspolnego,
-// i pokazaloby je w `ps` kazdemu uzytkownikowi maszyny. Wycinamy je.
+// The subprocess does NOT NEED the database address — it runs with the CLI's
+// own token. An inherited environment would hand the password to a foreign
+// binary that has nothing to do with it, and would show it in `ps` to every
+// user on the machine. We strip it.
 function cleanEnvironment() {
   const env = Object.assign({}, process.env);
   for (const k of ENV_KEYS.concat(['PGPASSWORD', 'PGPASSFILE', 'PGSERVICE'])) delete env[k];
@@ -36,10 +37,10 @@ const CANDIDATES = process.env.SUPADRIFT_SUPABASE_BIN
 function run(args, cwd) {
   let last = null;
   for (const bin of CANDIDATES) {
-    // .cmd i .bat NIE SA plikami wykonywalnymi dla CreateProcess — spawnSync
-    // bez powloki zwraca na nich ENOENT. Instalacja Supabase CLI przez npm
-    // daje wlasnie `supabase.cmd`, wiec bez tego wyjatku ta sciezka nie
-    // dzialala w ogole na Windows.
+    // .cmd and .bat are NOT executable files for CreateProcess — spawnSync
+    // without a shell returns ENOENT on them. Installing the Supabase CLI
+    // through npm yields exactly `supabase.cmd`, so without this exception
+    // this path did not work at all on Windows.
     const viaShell = /\.(cmd|bat)$/i.test(bin);
     const r = spawnSync(bin, args, {
       cwd,
@@ -86,19 +87,20 @@ async function open(opts = {}) {
         }
         return parseRows(String(r.stdout || ''), lang);
       } finally {
-        try { fs.rmSync(path.dirname(tmp), { recursive: true, force: true }); } catch { /* nic */ }
+        try { fs.rmSync(path.dirname(tmp), { recursive: true, force: true }); } catch { /* ignore */ }
       }
     },
-    async close() { /* nic do zamkniecia */ },
+    async close() { /* nothing to close */ },
   };
 }
 
 function parseRows(stdout, lang) {
   const language = lang === 'pl' ? 'pl' : 'en';
-  // Wczesniejszy z '{' i '['. CLI zwraca dzis obiekt {boundary, rows, warning},
-  // ale ma tez ksztalt golej tablicy wierszy. Szukanie samego '{' przeskakiwalo
-  // nawias otwierajacy tablicy i wchodzilo w srodek pierwszego wiersza —
-  // JSON.parse konczyl ten jeden obiekt i potykal sie o przecinek za nim.
+  // The earlier of '{' and '['. The CLI today returns an object
+  // {boundary, rows, warning}, but it also has the shape of a bare array of
+  // rows. Searching only for '{' skipped the array's opening bracket and
+  // walked into the middle of the first row — JSON.parse finished that one
+  // object and then tripped on the comma after it.
   const brace = stdout.indexOf('{');
   const bracket = stdout.indexOf('[');
   const start = brace === -1 ? bracket
@@ -116,7 +118,7 @@ function parseRows(stdout, lang) {
   throw new Error(t(language, 'supabaseNoRows'));
 }
 
-/** Zgaduje katalog projektu Supabase na podstawie sciezki do migracji. */
+/** Guesses the Supabase project directory from the migrations path. */
 function guessWorkdir(migrationsDir) {
   const norm = path.resolve(migrationsDir);
   const parent = path.dirname(norm);

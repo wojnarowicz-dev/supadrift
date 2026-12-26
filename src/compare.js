@@ -1,23 +1,23 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Porownanie w trzech kategoriach
+// Comparison in three categories
 // ---------------------------------------------------------------------------
 //
-//   1. jest w migracji, nie ma w bazie   — migracja nie zostala wdrozona
-//   2. jest w bazie, nie ma w migracji   — ktos zmienil baze recznie
-//   3. jest w obu, ale inaczej           — tu siedza prawdziwe bledy
+//   1. in the migration, missing from the database   — the migration was not deployed
+//   2. in the database, missing from the migration   — someone changed the database by hand
+//   3. in both, but different                        — this is where the real bugs sit
 //
-// Trzecia kategoria jest najwazniejsza i najmniej widoczna. Pierwsza i druga
-// rzucaja sie w oczy przy najblizszym odtworzeniu srodowiska. Trzecia potrafi
-// zyc miesiacami: kod dziala, testy przechodza, a jedna rola ma o jedno
-// uprawnienie za malo albo za duzo.
+// The third category is the most important and the least visible. The first
+// and second jump out at the next environment rebuild. The third can live
+// for months: the code works, the tests pass, and one role has one privilege
+// too few or too many.
 //
-// WLASCICIEL. Wpisu wlasciciela nie porownujemy. Postgres wpisuje go do ACL
-// z automatu przy tworzeniu funkcji, a zadna migracja go nie nadaje jawnie —
-// porownywanie tego dawaloby rozjazd przy kazdej funkcji i utopilo sygnal.
-// Wyjatek: jesli migracja jawnie nadaje uprawnienie roli, ktora jest
-// wlascicielem, to porownujemy, bo wtedy jest co porownywac.
+// OWNER. We do not compare the owner entry. Postgres writes it into the ACL
+// automatically when the function is created, and no migration grants it
+// explicitly — comparing it would report drift on every function and drown
+// the signal. Exception: if a migration explicitly grants a privilege to the
+// role that is the owner, we compare, because then there is something to compare.
 
 const { OWNER } = require('./expected');
 
@@ -79,7 +79,7 @@ function rolesOf(acl, ignoreRoles) {
 }
 
 function diffAcl(e, a, ignoreRoles) {
-  // Wlasciciela pomijamy, chyba ze migracja nadaje mu uprawnienie z nazwy.
+  // Skip the owner, unless the migration grants them a privilege by name.
   const ownerNamedInMigration = e.acl.has(a.owner);
 
   const expRoles = new Map();
@@ -97,7 +97,7 @@ function diffAcl(e, a, ignoreRoles) {
       continue;
     }
     if (ignoreRoles.has(r)) continue;
-    if (!p.execute) continue; // wpis bez EXECUTE nas nie dotyczy
+    if (!p.execute) continue; // an entry without EXECUTE is out of scope
     actRoles.set(r, p);
   }
 
@@ -122,10 +122,10 @@ function diffAcl(e, a, ignoreRoles) {
 }
 
 /**
- * Wlasnosci funkcji poza lista uprawnien. Porownujemy je TYLKO wtedy, gdy
- * w migracjach faktycznie widzielismy CREATE — jesli katalog zawiera sam grant
- * do funkcji utworzonej gdzie indziej, to nie wiemy, co migracja o niej mowi,
- * i udawanie, ze wiemy, dawaloby falszywe zgloszenia.
+ * Function properties other than the privilege list. We compare them ONLY
+ * when we actually saw CREATE in the migrations — if the catalog contains
+ * only a grant on a function created elsewhere, we do not know what the
+ * migration says about it, and pretending we do would produce false findings.
  */
 function diffAttrs(e, a) {
   const out = [];
@@ -155,12 +155,12 @@ function total(result) {
   return result.onlyInMigrations.length + result.onlyInDb.length + result.different.length;
 }
 
-// --- tabele: RLS i FORCE ----------------------------------------------------
+// --- tables: RLS and FORCE --------------------------------------------------
 //
-// Te same trzy kategorie, ale porownujemy dwa znaczniki zamiast listy rol.
-// Roznica w RLS jest powazniejsza niz w FORCE i tak ja opisujemy: wylaczone RLS
-// znaczy "kazdy, kto ma SELECT, widzi wszystkie wiersze", a brak FORCE znaczy
-// "polityki nie dotycza wlasciciela tabeli".
+// The same three categories, but we compare two flags instead of a role list.
+// A difference in RLS is more serious than in FORCE, and we describe it that
+// way: RLS off means "anyone with SELECT sees every row", and missing FORCE
+// means "policies do not apply to the table owner".
 
 function compareTables(expected, actual) {
   const onlyInMigrations = [];
@@ -197,12 +197,12 @@ function compareTables(expected, actual) {
   return { onlyInMigrations, onlyInDb, different };
 }
 
-// --- polityki ---------------------------------------------------------------
+// --- policies ---------------------------------------------------------------
 //
-// Twardo porownujemy to, czego Postgres nie przepisuje: polecenie, rodzaj
-// (permissive/restrictive), liste rol oraz sama OBECNOSC albo brak USING
-// i WITH CHECK. Tresc wyrazenia porownujemy po normalizacji i oznaczamy
-// osobno — patrz src/expr.js po powod.
+// We compare strictly what Postgres does not rewrite: the command, the kind
+// (permissive/restrictive), the role list, and the mere PRESENCE or absence
+// of USING and WITH CHECK. Expression bodies are compared after normalization
+// and marked separately — see src/expr.js for why.
 
 function comparePolicies(expected, actual, opts = {}) {
   const compareExpr = opts.compareExpr !== false;
@@ -276,17 +276,18 @@ function describePolicy(p) {
   return p.schema + '.' + p.table + ' :: "' + p.name + '"';
 }
 
-// --- wyzwalacze -------------------------------------------------------------
+// --- triggers ---------------------------------------------------------------
 //
-// Funkcja wyzwalacza to nie to samo co wyzwalacz. Funkcja moze byc po obu
-// stronach, z identycznymi uprawnieniami, a PODPIECIE istniec tylko w jednym
-// srodowisku — i wtedy nie odpala sie u nikogo innego. Dlatego to jest osobna
-// kontrola, a nie szczegol tamtej.
+// A trigger function is not the same thing as a trigger. The function can
+// exist on both sides with identical privileges while the ATTACHMENT exists
+// in only one environment — and then it does not fire anywhere else. That is
+// why this is a separate check, not a detail of the function check.
 //
-// `allow` przenosi pozycje z listy rozjazdow do osobnej listy "poza migracjami,
-// swiadomie". NIE ucisza jej: wyzwalacz zdarzeniowy zakladany recznie, bo
-// wymaga superusera, ma byc widoczny w kazdym raporcie — inaczej za pol roku
-// nikt nie bedzie pamietal, ze swieze srodowisko go nie dostaje.
+// `allow` moves an item from the drift list onto a separate list "outside
+// migrations, deliberately". It does NOT silence it: an event trigger created
+// by hand because it needs a superuser must stay visible in every report —
+// otherwise in six months nobody will remember that a fresh environment does
+// not get it.
 
 const TRIGGER_FIELDS = [
   ['fn', 'funkcja'],

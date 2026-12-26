@@ -1,23 +1,24 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Podpis funkcji — wspolna postac dla pliku i dla bazy
+// Function signature — a shared form for the file and for the database
 // ---------------------------------------------------------------------------
 //
-// Zeby porownac "co mowi migracja" z "co jest w bazie", obie strony musza
-// nazwac te sama funkcje tak samo. Postgres identyfikuje funkcje przez schemat,
-// nazwe i TYPY argumentow wejsciowych — nie przez ich nazwy. Dlatego
+// To compare "what the migration says" with "what is in the database", both
+// sides must name the same function the same way. Postgres identifies a
+// function by schema, name, and INPUT argument TYPES — not by their names.
+// Therefore
 //
-//   public.refund_quota(p_user uuid, p_action text)   [z create]
-//   public.refund_quota(uuid, text)                   [z grant]
-//   proargtypes = {uuid, text}                             [z pg_proc]
+//   public.refund_quota(p_user uuid, p_action text)   [from create]
+//   public.refund_quota(uuid, text)                   [from grant]
+//   proargtypes = {uuid, text}                             [from pg_proc]
 //
-// musza dac ten sam klucz: public.refund_quota(uuid,text).
+// must yield the same key: public.refund_quota(uuid,text).
 //
-// Argumenty OUT do podpisu NIE wchodza (nie ma ich w proargtypes). INOUT
-// i VARIADIC wchodza.
+// OUT arguments do NOT enter the signature (they are not in proargtypes).
+// INOUT and VARIADIC do.
 
-// Aliasy sprowadzone do tego, co wypisuje pg_catalog.format_type().
+// Aliases reduced to what pg_catalog.format_type() prints.
 const TYPE_ALIAS = new Map(Object.entries({
   int: 'integer', int4: 'integer',
   int2: 'smallint',
@@ -35,7 +36,7 @@ const TYPE_ALIAS = new Map(Object.entries({
   serial: 'integer', serial4: 'integer', serial8: 'bigint', bigserial: 'bigint',
 }));
 
-// Slowa, po ktorych typ moze isc dalej niz jeden wyraz.
+// Words after which a type may continue beyond a single word.
 const MULTIWORD = {
   double: ['precision'],
   character: ['varying'],
@@ -46,7 +47,7 @@ const MULTIWORD = {
 
 const MODES = new Set(['in', 'out', 'inout', 'variadic']);
 
-/** Czyta typ zaczynajacy sie na pozycji k. Zwraca null, jesli tam typu nie ma. */
+/** Reads a type starting at position k. Returns null if there is no type there. */
 function readType(toks, k) {
   if (!toks[k] || toks[k].t !== 'word') return null;
   let i = k;
@@ -75,10 +76,10 @@ function readType(toks, k) {
     }
   }
 
-  // modyfikator dlugosci/precyzji — dla argumentow funkcji Postgres go ignoruje
+  // length/precision modifier — Postgres ignores it for function arguments
   if (toks[i] && toks[i].t === 'punct' && toks[i].v === '(') i = skipParens(toks, i);
 
-  // wymiary tablicy
+  // array dimensions
   let dims = '';
   while (toks[i] && toks[i].t === 'punct' && toks[i].v === '[') {
     let j = i + 1;
@@ -115,7 +116,7 @@ function normalizeType(raw) {
   return (mapped || bare) + dims;
 }
 
-/** Rozbija tokeny listy argumentow (to, co MIEDZY nawiasami) na typy podpisu. */
+/** Splits argument-list tokens (what is BETWEEN the parentheses) into signature types. */
 function argTypesFromTokens(toks) {
   const groups = splitTopLevel(toks, ',');
   const types = [];
@@ -128,10 +129,10 @@ function argTypesFromTokens(toks) {
       mode = t[0].v;
       t = t.slice(1);
     }
-    if (mode === 'out') continue; // nie wchodzi do podpisu
+    if (mode === 'out') continue; // does not enter the signature
 
-    // Czy pierwszy token to nazwa argumentu, czy juz typ? Rozstrzygamy proba:
-    // jesli typ czytany od zera zjada CALA reszte, nazwy nie bylo.
+    // Is the first token an argument name, or already a type? We decide by
+    // trying: if a type read from zero consumes the WHOLE rest, there was no name.
     const whole = readType(t, 0);
     if (whole && whole.next === t.length) { types.push(whole.type); continue; }
     const after = readType(t, 1);
@@ -165,7 +166,7 @@ function splitTopLevel(toks, sep) {
   return out;
 }
 
-/** Czyta nazwe kwalifikowana: [schemat.]nazwa */
+/** Reads a qualified name: [schema.]name */
 function readQualifiedName(toks, k) {
   if (!toks[k] || toks[k].t !== 'word') return null;
   const parts = [toks[k].q ? toks[k].v : toks[k].v.toLowerCase()];
@@ -179,7 +180,7 @@ function readQualifiedName(toks, k) {
   return { schema, name, next: i };
 }
 
-/** Klucz porownania. argtypes === null znaczy "dowolne przeciazenie". */
+/** Comparison key. argtypes === null means "any overload". */
 function sigKey(schema, name, argtypes) {
   const s = schema || 'public';
   return argtypes === null ? s + '.' + name + '(*)' : s + '.' + name + '(' + argtypes.join(',') + ')';

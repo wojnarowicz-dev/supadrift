@@ -1,6 +1,6 @@
 'use strict';
 
-// Punkt wejscia dla uzycia jako biblioteka. Wiersz polecen jest w bin/supadrift.js.
+// Library entry point. The command line lives in bin/supadrift.js.
 
 module.exports = {
   ...require('./tokenizer'),

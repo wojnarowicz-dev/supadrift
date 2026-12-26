@@ -1,38 +1,38 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// SECURITY DEFINER a search_path
+// SECURITY DEFINER and search_path
 // ---------------------------------------------------------------------------
 //
-// Funkcja SECURITY DEFINER chodzi z uprawnieniami wlasciciela. To znaczy, ze
-// kazda nazwa, ktorej nie napisano w niej z kwalifikacja schematu, jest szukana
-// po search_path OBOWIAZUJACYM W CZASIE WYWOLANIA — a ten ustawia wolajacy,
-// jesli funkcja nie przybije go sobie sama. Wolajacy podstawia wtedy wlasny
-// schemat przed public i jego `quota_usage` albo jego `now()` wykonuje sie
-// z uprawnieniami wlasciciela funkcji.
+// A SECURITY DEFINER function runs with the owner's privileges. That means
+// every name not written with a schema qualifier is looked up through the
+// search_path IN EFFECT AT CALL TIME — and the caller sets that path if the
+// function does not pin it itself. The caller then puts their own schema
+// in front of public, and their `quota_usage` or their `now()` runs with
+// the function owner's privileges.
 //
-// Stad `set search_path = ...` w definicji. I stad DRUGA polowa tej reguly,
-// o ktorej latwo zapomniec:
+// Hence `set search_path = ...` in the definition. And hence the SECOND
+// half of this rule, which is easy to forget:
 //
-//   PG_TEMP MUSI BYC NA LISCIE, I MUSI BYC OSTATNI.
+//   PG_TEMP MUST BE ON THE LIST, AND IT MUST BE LAST.
 //
-// Schemat tymczasowy jest przeszukiwany dla nazw RELACJI jako PIERWSZY, o ile
-// nie wymieniono go jawnie. Kazdy uzytkownik moze w swoim pg_temp zalozyc
-// tabele o dowolnej nazwie. `set search_path = public` nie chroni wiec przed
-// niczym w zakresie tabel: pg_temp nadal idzie przed public. Dopiero wpisanie
-// `pg_temp` na koncu listy przesuwa go na koniec kolejnosci.
+// The temporary schema is searched FIRST for RELATION names unless it is
+// listed explicitly. Any user can create a table of any name in their
+// pg_temp. `set search_path = public` therefore protects nothing for
+// tables: pg_temp still comes before public. Only writing `pg_temp` at
+// the end of the list moves it to the end of the search order.
 //
-// To dokladnie ta roznica:
-//   set search_path = public              <- pg_temp NADAL pierwszy
-//   set search_path = public, pg_temp     <- pg_temp ostatni, tak ma byc
+// This is exactly that difference:
+//   set search_path = public              <- pg_temp is STILL first
+//   set search_path = public, pg_temp     <- pg_temp last, as it should be
 //
-// Kwalifikowanie nazw w ciele (public.quota_usage) zamyka te droge osobno
-// i dobrze, gdy jest — ale nie zwalnia z ustawienia, bo wystarczy jedna
-// niekwalifikowana nazwa dopisana pol roku pozniej.
+// Qualifying names in the body (public.quota_usage) closes this path
+// separately and is good when present — but it does not excuse the setting,
+// because one unqualified name added six months later is enough.
 //
-// CZEGO NIE ZGLASZAMY. Funkcji SECURITY INVOKER. Chodza z uprawnieniami
-// wolajacego, wiec podstawienie nie daje napastnikowi niczego, czego by juz
-// nie mial.
+// WHAT WE DO NOT REPORT. SECURITY INVOKER functions. They run with the
+// caller's privileges, so substitution gives an attacker nothing they did
+// not already have.
 
 const { withSetAside } = require('./summary');
 
@@ -63,10 +63,10 @@ function fmt(searchPath) {
 }
 
 /**
- * Poprawka jest liczona osobno dla kazdej funkcji, a nie brana z wiekszosci:
- * funkcji, ktora ma juz `search_path = pg_catalog`, nie wolno "naprawic" na
- * `public, pg_temp` — to byloby podstawienie innego schematu pod jej nazwy.
- * Wiekszosc sluzy tylko tam, gdzie nie ma czego uzupelnic.
+ * The fix is computed separately for each function, not taken from the
+ * majority: a function that already has `search_path = pg_catalog` must not
+ * be "fixed" to `public, pg_temp` — that would substitute a different schema
+ * under its names. The majority is used only where there is nothing to fill in.
  */
 function suggestFor(searchPath, majority) {
   // An empty path is already the strictest pin. Appending pg_temp would emit
@@ -87,7 +87,7 @@ function suggestFor(searchPath, majority) {
   return { values: ['public', 'pg_temp'], why: 'ustawienie zalecane w dokumentacji Postgresa' };
 }
 
-/** Najczestszy poprawny search_path wsrod pozostalych funkcji SECURITY DEFINER. */
+/** The most common valid search_path among the remaining SECURITY DEFINER functions. */
 function majorityPattern(functions, skipKey) {
   const counts = new Map();
   for (const f of functions.values()) {
@@ -118,14 +118,14 @@ function plural(n, one, few, many) {
 }
 
 /**
- * @param {Map} expected obraz z migracji
- * @param {Map} actual   obraz z bazy
+ * @param {Map} expected image from the migrations
+ * @param {Map} actual   image from the database
  * @param {{allow?:string[]}} opts
  */
 function checkSecurityDefiner(expected, actual, opts = {}) {
   const allow = new Set((opts.allow || []).map((s) => s.toLowerCase()));
   const findings = [];
-  // CO ZDJELA LISTA WYJATKOW — patrz withSetAside w src/summary.js.
+  // WHAT THE EXCEPTION LIST SET ASIDE — see withSetAside in src/summary.js.
   const setAside = [];
 
   for (const key of [...new Set([...expected.keys(), ...actual.keys()])].sort()) {
@@ -166,7 +166,7 @@ function checkSecurityDefiner(expected, actual, opts = {}) {
     });
   }
 
-  // Brak ustawienia jest gorszy niz niepelne, wiec idzie pierwszy.
+  // A missing setting is worse than an incomplete one, so it goes first.
   const rank = (f) => (f.kind === HYGIENE.BRAK ? 0 : f.kind === HYGIENE.BEZ_PG_TEMP ? 1 : 2);
   findings.sort((x, y) => rank(x) - rank(y) || (x.key < y.key ? -1 : 1));
   return withSetAside(findings, setAside);
