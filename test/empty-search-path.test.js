@@ -94,4 +94,27 @@ test('only a path that is empty as a whole is accepted', () => {
   assert.notEqual(classify(['', 'public']), null);
   assert.notEqual(classify([]), null);
   assert.equal(fmt(['']), "''");
+  assert.equal(fmt(['', 'public']), "'', public");
+});
+
+test('an empty path already in the database is not rewritten by the repair', async () => {
+  const { expected, actual } = await images(
+    { purge_notes: '' }, { purge_notes: ['search_path=""'] },
+  );
+  const [finding] = checkSecurityDefiner(expected, actual);
+  assert.equal(finding.key, 'public.purge_notes()');
+  assert.equal(finding.searchPathInDb, "''");
+  assert.deepEqual(finding.suggestion.values, ["''"]);
+  assert.equal(finding.suggestion.values.join(', '), "''");
+});
+
+test('an empty entry inside a longer path is dropped from the repair SQL', async () => {
+  const { expected, actual } = await images(
+    { mixed_path: 'set search_path = public' },
+    { mixed_path: ['search_path="", public'] },
+  );
+  const [finding] = checkSecurityDefiner(expected, actual);
+  assert.equal(finding.key, 'public.mixed_path()');
+  assert.deepEqual(finding.suggestion.values, ['public', 'pg_temp']);
+  assert.equal(finding.suggestion.values.join(', '), 'public, pg_temp');
 });

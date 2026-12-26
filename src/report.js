@@ -87,6 +87,8 @@ const NOTE_TEXT = {
     'the most common role in this set of migrations',
   'dopisane pg_temp na koncu istniejacej listy':
     'pg_temp appended to the existing list',
+  'pusta sciezka zostaje pusta':
+    'the empty path stays empty',
   'ustawienie zalecane w dokumentacji Postgresa':
     'the setting recommended in the Postgres documentation',
 };

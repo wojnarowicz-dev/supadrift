@@ -59,7 +59,7 @@ function classify(searchPath) {
 function fmt(searchPath) {
   if (!searchPath || !searchPath.length) return '(nie ustawiony)';
   if (isEmptyPath(searchPath)) return "''";
-  return searchPath.join(', ');
+  return searchPath.map((s) => (s === '' ? "''" : s)).join(', ');
 }
 
 /**
@@ -69,9 +69,16 @@ function fmt(searchPath) {
  * Wiekszosc sluzy tylko tam, gdzie nie ma czego uzupelnic.
  */
 function suggestFor(searchPath, majority) {
+  // An empty path is already the strictest pin. Appending pg_temp would emit
+  // `set search_path = , pg_temp` and widen a safe setting.
+  if (isEmptyPath(searchPath)) {
+    return { values: ["''"], why: 'pusta sciezka zostaje pusta' };
+  }
   if (searchPath && searchPath.length) {
-    const withoutTemp = searchPath.filter((s) => s !== 'pg_temp');
-    return { values: withoutTemp.concat(['pg_temp']), why: 'dopisane pg_temp na koncu istniejacej listy' };
+    const withoutTemp = searchPath.filter((s) => s !== 'pg_temp' && s !== '');
+    if (withoutTemp.length) {
+      return { values: withoutTemp.concat(['pg_temp']), why: 'dopisane pg_temp na koncu istniejacej listy' };
+    }
   }
   if (majority) return { values: majority.values, why: majority.why };
   return { values: ['public', 'pg_temp'], why: 'ustawienie zalecane w dokumentacji Postgresa' };
