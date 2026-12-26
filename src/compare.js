@@ -144,8 +144,8 @@ function diffAttrs(e, a) {
   if (ep !== ap) {
     out.push({
       what: 'search_path',
-      inMigrations: ep === null ? '(nie ustawiony)' : ep,
-      inDb: ap === null ? '(nie ustawiony)' : ap,
+      inMigrations: ep === null ? '(nie ustawiony)' : (ep || "''"),
+      inDb: ap === null ? '(nie ustawiony)' : (ap || "''"),
     });
   }
   return out;

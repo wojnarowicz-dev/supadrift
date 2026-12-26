@@ -2,6 +2,10 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+* `SET search_path = ''` on a `SECURITY DEFINER` function is read as an explicit empty path. The drift check reported it as `(not set)` and suggested replacing it with `public, pg_temp`. The offline `--rls` audit already accepted it. A missing path, `public` alone, and a misplaced `pg_temp` are still reported. When the database already has the empty path, the repair keeps `''` instead of emitting `set search_path = , pg_temp`. A live path of only `pg_temp` stays `pg_temp`.
+
 ## 0.3.0 — 2026-12-20
 
 CLI and documentation polish.

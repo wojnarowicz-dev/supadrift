@@ -42,8 +42,14 @@ const HYGIENE = {
   PG_TEMP_NIE_OSTATNI: 'pg_temp-nie-na-koncu',
 };
 
+/** SET search_path = '' - the function resolves no unqualified name outside pg_catalog. */
+function isEmptyPath(searchPath) {
+  return !!searchPath && searchPath.length === 1 && searchPath[0] === '';
+}
+
 function classify(searchPath) {
   if (!searchPath || searchPath.length === 0) return HYGIENE.BRAK;
+  if (isEmptyPath(searchPath)) return null;
   const idx = searchPath.indexOf('pg_temp');
   if (idx === -1) return HYGIENE.BEZ_PG_TEMP;
   if (idx !== searchPath.length - 1) return HYGIENE.PG_TEMP_NIE_OSTATNI;
@@ -52,7 +58,8 @@ function classify(searchPath) {
 
 function fmt(searchPath) {
   if (!searchPath || !searchPath.length) return '(nie ustawiony)';
-  return searchPath.join(', ');
+  if (isEmptyPath(searchPath)) return "''";
+  return searchPath.map((s) => (s === '' ? "''" : s)).join(', ');
 }
 
 /**
@@ -62,9 +69,19 @@ function fmt(searchPath) {
  * Wiekszosc sluzy tylko tam, gdzie nie ma czego uzupelnic.
  */
 function suggestFor(searchPath, majority) {
+  // An empty path is already the strictest pin. Appending pg_temp would emit
+  // `set search_path = , pg_temp` and widen a safe setting.
+  if (isEmptyPath(searchPath)) {
+    return { values: ["''"], why: 'pusta sciezka zostaje pusta' };
+  }
   if (searchPath && searchPath.length) {
-    const withoutTemp = searchPath.filter((s) => s !== 'pg_temp');
-    return { values: withoutTemp.concat(['pg_temp']), why: 'dopisane pg_temp na koncu istniejacej listy' };
+    // Drop empty entries, but keep a path that is only pg_temp. That path is
+    // already accepted, and replacing it with public would change name lookup.
+    const schemas = searchPath.filter((s) => s !== '');
+    if (schemas.length) {
+      const withoutTemp = schemas.filter((s) => s !== 'pg_temp');
+      return { values: withoutTemp.concat(['pg_temp']), why: 'dopisane pg_temp na koncu istniejacej listy' };
+    }
   }
   if (majority) return { values: majority.values, why: majority.why };
   return { values: ['public', 'pg_temp'], why: 'ustawienie zalecane w dokumentacji Postgresa' };
@@ -77,6 +94,8 @@ function majorityPattern(functions, skipKey) {
     if (f.key === skipKey) continue;
     if (!f.securityDefiner) continue;
     if (classify(f.searchPath) !== null) continue;
+    // Pasting an empty path into another function breaks its unqualified names.
+    if (isEmptyPath(f.searchPath)) continue;
     const k = f.searchPath.join(', ');
     counts.set(k, (counts.get(k) || 0) + 1);
   }

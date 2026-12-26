@@ -310,7 +310,8 @@ function splitSettingValue(v) {
     if (c === ',' && !inQuotes) { out.push(cur.trim().toLowerCase()); cur = ''; continue; }
     cur += c;
   }
-  if (cur.trim()) out.push(cur.trim().toLowerCase());
+  // search_path="" is SET search_path = '': one empty entry, not an absent setting.
+  if (cur.trim() || out.length === 0) out.push(cur.trim().toLowerCase());
   return out;
 }
 

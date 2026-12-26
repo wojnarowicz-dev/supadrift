@@ -318,8 +318,7 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
     functionsChecked++;
     if (!fn.securityDefiner) continue;
 
-    const isExplicitEmpty = Array.isArray(fn.searchPath) && fn.searchPath.length === 1 && fn.searchPath[0] === '';
-    const hygiene = isExplicitEmpty ? null : classify(fn.searchPath);
+    const hygiene = classify(fn.searchPath);
     if (hygiene !== null) {
       const fnLabel = fn.text || (fn.schema + '.' + fn.name);
       if (allowSearchPath.has(String(fn.key || '').toLowerCase())
