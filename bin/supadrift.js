@@ -9,14 +9,14 @@ const { summaryOf, exitCodeFor } = require('../src/summary');
 const { switchedOff } = require('../src/checks');
 const { detectLang, invalidLang, readLangFlag, t, helpText } = require('../src/lang');
 
-// CO BYLO WIADOMO O PRZEBIEGU, ZANIM PADL. Opcje zyja wewnatrz main(), a
-// ostatnia siatka lapie blad na poziomie modulu — wiec przy --json sciezka
-// "nie dalo sie" nie wypisywala zadnego JSON-a. Maszyna dostawala kod 2 i
-// pusty strumien, czyli musiala zgadnac, czy narzedzie w ogole ruszylo.
+// WHAT WAS KNOWN ABOUT THE RUN BEFORE IT FAILED. Options live inside main(),
+// and the last-resort handlers catch errors at module level — so with --json
+// the "could not" path printed no JSON at all. The machine got exit code 2
+// and an empty stream, and had to guess whether the tool even started.
 //
-// To jest dokladnie ten przypadek, na ktorym temu narzedziu zalezy najbardziej:
-// "nie dalem rady sprawdzic" ma wygladac inaczej niz "sprawdzone i czysto",
-// takze dla czytelnika, ktory czyta wylacznie plik.
+// This is exactly the case this tool cares about most:
+// "I could not check" must look different from "checked and clean",
+// including for a reader who only reads the file.
 let lastOptions = null;
 const { buildExpected } = require('../src/expected');
 const {
@@ -129,11 +129,11 @@ function parseArgs(argv, lang) {
         throw exitError(t(lang, 'unexpectedPositional') + '\n\n' + helpText(lang), 2);
       case '--env-file': o.envFile = need(); break;
       default: {
-        // NIE odbijamy tresci nierozpoznanego argumentu. Nierozpoznanym
-        // argumentem bywa haslo wklejone omylkowo w zle miejsce, a komunikat
-        // o bledzie idzie do logu CI, ktorego historia powloki nie obejmuje.
-        // W tym miejscu nie ma jeszcze czego zarejestrowac w redact(), wiec
-        // jedyna obrona jest nie wypisywac tego wcale.
+        // Do NOT echo the unrecognized argument. An unrecognized argument
+        // is sometimes a password pasted in the wrong place, and the error
+        // message goes to the CI log, which shell history does not cover.
+        // At this point there is nothing yet to register with redact(), so
+        // the only defense is not to print it at all.
         if (a.startsWith('--lang=')) {
           const got = readLangFlag(argv, i);
           if (!got || got.missing) throw exitError(t(lang, 'langNeedsValue'), 2);
@@ -159,9 +159,10 @@ function exitError(msg, code) {
 }
 
 /**
- * Listy wyjatkow z pliku. Sa faktem o projekcie, a nie o jednym uruchomieniu —
- * dlatego maja miejsce w repozytorium, obok migracji, a nie w historii powloki.
- * Plik NIE MOZE zawierac poswiadczen i supadrift ich stad nie czyta.
+ * Exception lists from the file. They are a fact about the project, not about
+ * one run — so they belong in the repository, next to the migrations, not in
+ * shell history. The file MUST NOT contain credentials, and supadrift does
+ * not read credentials from it.
  */
 function loadConfig(o, lang) {
   let loaded;
@@ -289,8 +290,9 @@ async function main() {
 
   o.migrationsDir = resolveMigrationsDir(o.migrationsDir, lang);
   o.configFile = loadConfig(o, lang);
-  // Ustawienia z .env (np. SUPADRIFT_SSL_CA) musza dojsc do sterownika tak samo
-  // jak adres polaczenia — inaczej wpis obok adresu nie robilby nic.
+  // Settings from .env (e.g. SUPADRIFT_SSL_CA) must reach the driver the same
+  // way as the connection address — otherwise an entry next to the address
+  // would do nothing.
   secrets.applyDotenvSettings({
     cwd: process.cwd(),
     envFile: o.envFile ? path.resolve(o.envFile) : undefined,
@@ -379,32 +381,33 @@ async function main() {
     + (triggerResult ? total(triggerResult) : 0)
     + (eventTriggerResult ? total(eventTriggerResult) : 0);
 
-  // CZTERY STANY, JEDEN WIERSZ, BO BUDOWANIE CZYTA JEDNA LICZBE. Czlowiek
-  // przy terminalu odrozni "trzy rozjazdy" od "nie dalem rady polaczyc sie
-  // z baza". Zadanie w CI dostaje kod wyjscia i bez tego pola obie te rzeczy
-  // docieraja do niego identyczne.
+  // FOUR STATES, ONE LINE, BECAUSE THE BUILD READS ONE NUMBER. A person
+  // at the terminal can tell "three drifts" from "I could not connect
+  // to the database". A CI job gets an exit code, and without this field
+  // both of those arrive looking identical.
   //
-  // NIE DOTYCZY to liczba KONTROLI wylaczonych przelacznikiem, nie pozycji:
-  // --no-tables zdejmuje cala kontrole, a nie jakas liczbe znalezisk.
+  // THIS COUNTS CHECKS switched off by a flag, not items:
+  // --no-tables removes a whole check, not some number of findings.
   //
-  // LISTA JEST W src/checks.js, NIE TUTAJ. Stala tu wypisana recznie osmioma
-  // nazwami zmiennych i byla TRZECIA reczna kopia tego samego zbioru — obok
-  // tabeli "Scope" na obu stronach i przelacznikow --no-* w pomocy. Kontrola
-  // dopisana bez dopisania jej tutaj nie podnosila tej liczby i nikt by sie
-  // o tym nie dowiedzial.
+  // THE LIST LIVES IN src/checks.js, NOT HERE. It used to be written out
+  // by hand as eight variable names and was the THIRD hand-written copy
+  // of the same set — next to the "Scope" table on both pages and the
+  // --no-* switches in the help. A check added without adding it here
+  // did not raise this count, and nobody would have found out.
   const offOf = switchedOff({
     result, intent, secdef, tableResult, tableGrants,
     policyResult, triggerResult, eventTriggerResult, rlsIntent,
   });
 
-  // WYJASNIONE liczy TERAZ WSZYSTKIE CZTERY PRZELACZNIKI --allow-*.
-  // --allow-manual robil to od poczatku: przenosi wyzwalacze na liste `manual`,
-  // ktora widac. Pozostale trzy odfiltrowywaly swoje pozycje przez `continue`
-  // i NIE liczyly ich, wiec "nie ma takich przypadkow" docieralo tu identyczne
-  // jak "sa, ktos je obejrzal i odlozyl" — a to jest ta jedna roznica, dla
-  // ktorej to pole powstalo. Teraz kazda z tych trzech kontroli oddaje liste
-  // zdjetych pozycji (setAside), i to ona jest liczona; nadal nie jest to
-  // liczba zmyslona, tylko pozycje, ktore naprawde byly kandydatami.
+  // EXPLAINED NOW COUNTS ALL FOUR --allow-* FLAGS.
+  // --allow-manual did this from the start: it moves triggers onto the `manual`
+  // list, which is visible. The other three filtered their items with `continue`
+  // and did NOT count them, so "there are no such cases" arrived here looking
+  // identical to "there are, someone looked at them and set them aside" — and
+  // that is the one distinction this field was created for. Each of those three
+  // checks now returns the list of set-aside items (setAside), and that is what
+  // is counted; this is still not an invented number, only items that really
+  // were candidates.
   const manualAside = (triggerResult && triggerResult.manual ? triggerResult.manual.length : 0)
     + (eventTriggerResult && eventTriggerResult.manual ? eventTriggerResult.manual.length : 0);
   const allowAside = [intent, rlsIntent, secdef]
@@ -414,7 +417,7 @@ async function main() {
     actionable: findings,
     explained: manualAside + allowAside + (expectedInfo.notes ? expectedInfo.notes.length : 0),
     notApplicable: offOf,
-    couldNotBeRead: 0,        // doszlismy tutaj, wiec baza odpowiedziala
+    couldNotBeRead: 0,        // we reached this point, so the database answered
   });
 
   const fixSql = renderFix(ctx);
@@ -470,11 +473,12 @@ async function main() {
       triggers: triggerResult,
       eventTriggers: eventTriggerResult,
       unmodelled: expectedInfo.notes,
-      // TO SAMO, CO WIDZI CZLOWIEK PRZY TERMINALU. `explained` rosnie o to,
-      // co zdjely listy --allow-*, a czytajacy maszynowo dostawalby sama
-      // liczbe: wlasciwosc `setAside` jest NIEPRZELICZALNA, zeby nie zmienic
-      // ksztaltu trzech istniejacych tablic, wiec JSON.stringify jej nie
-      // widzi i trzeba ja podac osobno. Liczba bez nazw jest prosba o zaufanie.
+      // THE SAME THING A PERSON SEES AT THE TERMINAL. `explained` grows by
+      // what the --allow-* lists set aside, and a machine reader would get
+      // only the number: the `setAside` property is NON-ENUMERABLE so as not
+      // to change the shape of three existing arrays, so JSON.stringify does
+      // not see it and it has to be supplied separately. A number without
+      // names is a request for trust.
       setAside: [intent, rlsIntent, secdef]
         .flatMap((x) => (x && x.setAside ? x.setAside : [])),
     }, null, 2)) + '\n');
@@ -482,9 +486,10 @@ async function main() {
     process.stdout.write(secrets.redact(renderReport(ctx)) + '\n');
     process.stdout.write('\n' + t(lang, 'summaryLine',
       summary.actionable, summary.explained, summary.notApplicable, summary.unreachable) + '\n');
-    // LICZBA, ZA KTORA STOJA NAZWY. `wyjasnione` rosnie teraz o to, co zdjely
-    // listy --allow-*, i liczba bez nazw jest prosba o zaufanie. Kto wpisal
-    // wyjatek pol roku temu, ten musi miec jak zobaczyc, co on dzisiaj ucisza.
+    // A NUMBER THAT NAMES STAND BEHIND. `explained` now grows by what the
+    // --allow-* lists set aside, and a number without names is a request for
+    // trust. Whoever added an exception six months ago must be able to see
+    // what it silences today.
     if (allowAside > 0) {
       const co = [intent, rlsIntent, secdef]
         .flatMap((x) => (x && x.setAside ? x.setAside : []));
@@ -522,18 +527,18 @@ async function main() {
     if (!o.json) process.stdout.write(t(lang, 'fixWritten', path.resolve(o.fixFile)) + '\n');
   }
 
-  // Z --sarif wynik idzie do zakladki Security, a nie do wyniku budowania.
-  // Zgloszenia NIE moga wywracac budowania — inaczej pierwsze zetkniecie
-  // z narzedziem konczy sie jego wylaczeniem. Blad krytyczny to co innego:
-  // ten nadal daje 2, bo "nie udalo sie sprawdzic" nie jest tym samym co
-  // "sprawdzone i czysto" (patrz README, sekcja o odpornosci).
+  // With --sarif the result goes to the Security tab, not to the build result.
+  // Findings MUST NOT fail the build — otherwise the first encounter with the
+  // tool ends with it being switched off. A fatal error is different:
+  // that still returns 2, because "could not check" is not the same as
+  // "checked and clean" (see README, the section on robustness).
   return exitCodeFor(summary, { sarif: !!o.sarifFile });
 }
 
-// Ostatnia siatka. Wszystko ponizej main() moze wybuchnac POZA lancuchem
-// obietnic — zdarzenie z gniazda, timer, blad w bibliotece. Node wypisalby
-// wtedy surowy obiekt bledu razem ze stosem i ominal redact(). Te dwa
-// handlery istnieja po to, zeby taka droga nie istniala.
+// Last-resort handlers. Anything below main() can throw OUTSIDE the promise
+// chain — a socket event, a timer, an error in a library. Node would then
+// print the raw error object with a stack and skip redact(). These two
+// handlers exist so that path does not exist.
 function onFatalError(kind, err) {
   const text = err && err.stack && process.env.SUPADRIFT_DEBUG === '1'
     ? err.stack
@@ -548,8 +553,8 @@ main()
   .then((code) => { process.exitCode = code; })
   .catch((err) => {
     const code = err && err.supadriftExit ? err.supadriftExit : 2;
-    // Zanim zniknie: jesli ktos prosil o JSON, dostaje go takze tutaj — z
-    // czterema stanami, ktore mowia, ze nic nie zostalo odczytane.
+    // Before exiting: if someone asked for JSON, they get it here too — with
+    // the four states that say nothing was read.
     if (lastOptions && lastOptions.json) {
       const summary = summaryOf({ couldNotBeRead: 1 });
       process.stdout.write(secrets.redact(JSON.stringify({

@@ -2,14 +2,14 @@
 
 // SARIF 2.1.0.
 //
-// Plik jest sprawdzany OFICJALNYM SCHEMATEM OASIS (ajv), a nie ogladany okiem.
-// Schemat lezy w test/fixtures/sarif-schema-2.1.0.json, zeby testy chodzily
-// bez sieci.
+// The file is checked against the OFFICIAL OASIS SCHEMA (ajv), not by eye.
+// The schema lives in test/fixtures/sarif-schema-2.1.0.json so the tests
+// can run without the network.
 //
-// Poza schematem sprawdzamy jeszcze wymagania GitHub code scanning, ktorych
-// schemat NIE wymusza, a bez ktorych alert nie powstanie albo powstanie bez
-// kotwicy: sciezki wzgledne z ukosnikami w przod, startLine >= 1, level
-// z dozwolonego zbioru, poprawny ruleIndex.
+// Beyond the schema we also check GitHub code scanning requirements that
+// the schema does NOT enforce, and without which an alert will not appear
+// or will appear without an anchor: relative paths with forward slashes,
+// startLine >= 1, level from the allowed set, a valid ruleIndex.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -17,7 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const Ajv = require('ajv-draft-04');  // schemat OASIS jest w draft-04
+const Ajv = require('ajv-draft-04');  // the OASIS schema is draft-04
 const addFormats = require('ajv-formats');
 
 const { buildExpected } = require('../src/expected');
@@ -40,7 +40,7 @@ function validator() {
 
 const drv = (rows) => ({ query: async () => rows, close: async () => {} });
 
-// Migracje i baza dobrane tak, zeby odpalic MOZLIWIE WIELE regul naraz.
+// Migrations and database chosen to fire AS MANY rules as possible at once.
 const MIGRATIONS = {
   '20260101000000_start.sql': [
     'create table public.t (id uuid primary key, tajne text);',
@@ -81,23 +81,23 @@ async function buildContext() {
   const e = buildExpected(dir, { schemas: ['public'] });
 
   const a = await introspect(drv([
-    // rozjazd nadania: baza ma service_role, migracje nie
+    // grant drift: the database has service_role, the migrations do not
     fnRow('martwa', { acl: ['postgres=X/postgres', 'service_role=X/postgres'] }),
-    // rozjazd search_path: migracje "public, pg_temp", baza "public"
+    // search_path drift: migrations "public, pg_temp", database "public"
     fnRow('zdrowa', { acl: ['postgres=X/postgres', 'service_role=X/postgres'] }),
-    // funkcja tylko w bazie
+    // function only in the database
     fnRow('tylko_w_bazie', { config: [], security_definer: false, acl_is_default: true, acl: [] }),
   ]), { schemas: ['public'] });
 
   const at = await introspectTables(drv([
-    // RLS wylaczone w bazie, wlaczone w migracji
+    // RLS off in the database, on in the migration
     { schema: 'public', name: 't', rls: false, force_rls: false, kind: 'r', owner: 'postgres', acl: [], acl_is_default: true },
     { schema: 'public', name: 'bez_polityk', rls: true, force_rls: false, kind: 'r', owner: 'postgres', acl: [], acl_is_default: true },
     { schema: 'public', name: 'tylko_w_bazie', rls: false, force_rls: false, kind: 'r', owner: 'postgres', acl: [], acl_is_default: true },
   ]), { schemas: ['public'] });
 
   const ap = await introspectPolicies(drv([
-    // inna rola niz w migracji + inna tresc
+    // a different role than in the migration + different text
     { schema: 'public', table_name: 't', name: 't_select', cmd: 'r', permissive: true, roles: ['anon'], using_expr: '(a = 2)', check_expr: null },
   ]), { schemas: ['public'] });
 
@@ -125,38 +125,38 @@ async function buildContext() {
   return { ctx, dir };
 }
 
-// --- schemat -----------------------------------------------------------------
+// --- schema -----------------------------------------------------------------
 
-test('dokument przechodzi oficjalny schemat SARIF 2.1.0', async () => {
+test('the document passes the official SARIF 2.1.0 schema', async () => {
   const { ctx, dir } = await buildContext();
   try {
     const { doc, findingCount } = buildSarif(ctx, {
       baseDir: dir, migrationsDir: dir, version: '0.1.0',
     });
-    assert.ok(findingCount > 0, 'test bez findingCount nie sprawdzilby niczego');
+    assert.ok(findingCount > 0, 'a test without findingCount would check nothing');
 
     const validate = validator();
     const ok = validate(doc);
     if (!ok) {
       const description = validate.errors.slice(0, 8)
         .map((e) => '  ' + e.instancePath + ' ' + e.message).join('\n');
-      assert.fail('dokument NIE przechodzi schematu:\n' + description);
+      assert.fail('the document does NOT pass the schema:\n' + description);
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('validator faktycznie odrzuca dokument niezgodny — kontrola negatywna', () => {
+test('the validator actually rejects a non-conforming document — negative control', () => {
   const validate = validator();
-  assert.equal(validate({ version: '2.1.0' }), false, 'brak runs musi byc odrzucony');
-  assert.equal(validate({ version: '1.0.0', runs: [] }), false, 'zla wersja musi byc odrzucona');
-  assert.equal(validate({ version: '2.1.0', runs: [{}] }), false, 'run bez tool musi byc odrzucony');
+  assert.equal(validate({ version: '2.1.0' }), false, 'missing runs must be rejected');
+  assert.equal(validate({ version: '1.0.0', runs: [] }), false, 'a wrong version must be rejected');
+  assert.equal(validate({ version: '2.1.0', runs: [{}] }), false, 'a run without tool must be rejected');
 });
 
-// --- wymagania GitHub code scanning ------------------------------------------
+// --- GitHub code scanning requirements --------------------------------------
 
-test('wymagania GitHuba, ktorych schemat nie wymusza', async () => {
+test('GitHub requirements that the schema does not enforce', async () => {
   const { ctx, dir } = await buildContext();
   try {
     const { doc } = buildSarif(ctx, { baseDir: dir, migrationsDir: dir, version: '0.1.0' });
@@ -182,57 +182,57 @@ test('wymagania GitHuba, ktorych schemat nie wymusza', async () => {
     assert.match(outsidePl.warnings[0], /ścieżka poza katalogiem bazowym/);
 
     for (const r of run.results) {
-      assert.equal(r.level, 'note', 'poziom ma byc note, nigdy error — patrz README');
+      assert.equal(r.level, 'note', 'level must be note, never error — see README');
       assert.ok(r.message.text.length > 0);
-      assert.ok(r.partialFingerprints.supadriftKey, 'bez odcisku GitHub gubi alerty przy przesunieciu linii');
+      assert.ok(r.partialFingerprints.supadriftKey, 'without a fingerprint GitHub loses alerts when lines shift');
 
       const reg = run.tool.driver.rules[r.ruleIndex];
-      assert.ok(reg, 'ruleIndex musi wskazywac istniejaca regule');
-      assert.equal(reg.id, r.ruleId, 'ruleIndex i ruleId musza wskazywac to samo');
+      assert.ok(reg, 'ruleIndex must point at an existing rule');
+      assert.equal(reg.id, r.ruleId, 'ruleIndex and ruleId must point at the same thing');
 
       const loc = r.locations[0].physicalLocation;
       const uri = loc.artifactLocation.uri;
-      assert.ok(!path.isAbsolute(uri), 'sciezka bezwzgledna: GitHub jej nie dopasuje (' + uri + ')');
-      assert.ok(!uri.includes('\\'), 'ukosnik wsteczny w URI: ' + uri);
-      assert.ok(!uri.startsWith('..'), 'sciezka poza repozytorium: ' + uri);
-      assert.ok(loc.region.startLine >= 1, 'startLine musi byc >= 1');
+      assert.ok(!path.isAbsolute(uri), 'absolute path: GitHub will not match it (' + uri + ')');
+      assert.ok(!uri.includes('\\'), 'backslash in URI: ' + uri);
+      assert.ok(!uri.startsWith('..'), 'path outside the repository: ' + uri);
+      assert.ok(loc.region.startLine >= 1, 'startLine must be >= 1');
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('kazda regula w katalogu ma komplet opisow i unikalny identyfikator', () => {
-  const widziane = new Set();
+test('every rule in the catalog has a full set of descriptions and a unique identifier', () => {
+  const seen = new Set();
   for (const r of RULES) {
     assert.match(r.id, /^supadrift\/[a-z-]+$/, 'id: ' + r.id);
-    assert.ok(!widziane.has(r.id), 'powtorzony id: ' + r.id);
-    widziane.add(r.id);
-    assert.ok(r.name && /^[A-Za-z]+$/.test(r.name), 'name ma byc w PascalCase: ' + r.id);
+    assert.ok(!seen.has(r.id), 'duplicate id: ' + r.id);
+    seen.add(r.id);
+    assert.ok(r.name && /^[A-Za-z]+$/.test(r.name), 'name must be PascalCase: ' + r.id);
     assert.ok(r.short && r.short.length > 10 && !r.short.includes('\n'),
-      'shortDescription ma byc jedna linia: ' + r.id);
+      'shortDescription must be a single line: ' + r.id);
     assert.ok(r.full && r.full.length > r.short.length,
-      'fullDescription ma tlumaczyc wiecej niz short: ' + r.id);
+      'fullDescription must explain more than short: ' + r.id);
   }
 });
 
-test('obiekt bez pliku zrodlowego dostaje kotwice i mowi o tym wprost', async () => {
+test('an object without a source file gets an anchor and says so plainly', async () => {
   const { ctx, dir } = await buildContext();
   try {
     const { doc } = buildSarif(ctx, { baseDir: dir, migrationsDir: dir, version: '0.1.0' });
     const withoutFile = doc.runs[0].results.filter((r) => /nie ma jej w zadnej migracji|nie ma go w zadnej migracji/.test(r.message.text));
-    assert.ok(withoutFile.length > 0, 'scenariusz ma zawierac obiekty tylko z bazy');
+    assert.ok(withoutFile.length > 0, 'the scenario must include objects that exist only in the database');
     for (const r of withoutFile) {
       assert.match(r.message.text, /kotwica\s+wskazuje najnowsza migracje/,
-        'kotwica fallbackFile musi byc nazwana wprost, zeby nikt nie czytal jej jako miejsca bledu');
+        'the fallbackFile anchor must be named plainly, so nobody reads it as the error location');
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('zgloszenia w SARIF i w raporcie pochodza z jednej funkcji', async () => {
-  // collectFindings() jest zrodlem dla obu wyjsc — dzieki temu nie moga sie rozjechac.
+test('findings in SARIF and in the report come from one function', async () => {
+  // collectFindings() is the source for both outputs — that way they cannot drift apart.
   const { ctx, dir } = await buildContext();
   try {
     const list = collectFindings(ctx);
@@ -247,15 +247,15 @@ test('zgloszenia w SARIF i w raporcie pochodza z jednej funkcji', async () => {
   }
 });
 
-test('odciski sa stabilne miedzy przebiegami i rozne dla roznych findingCount', async () => {
+test('fingerprints are stable across runs and different for different findingCount', async () => {
   const a = await buildContext();
   const b = await buildContext();
   try {
     const dA = buildSarif(a.ctx, { baseDir: a.dir, migrationsDir: a.dir, version: '0.1.0' }).doc;
     const dB = buildSarif(b.ctx, { baseDir: b.dir, migrationsDir: b.dir, version: '0.1.0' }).doc;
     const fp = (d) => d.runs[0].results.map((r) => r.partialFingerprints.supadriftKey);
-    assert.deepEqual(fp(dA), fp(dB), 'ten sam stan musi dac te same odciski');
-    assert.equal(new Set(fp(dA)).size, fp(dA).length, 'odciski musza byc rozne miedzy zgloszeniami');
+    assert.deepEqual(fp(dA), fp(dB), 'the same state must produce the same fingerprints');
+    assert.equal(new Set(fp(dA)).size, fp(dA).length, 'fingerprints must differ between findings');
   } finally {
     fs.rmSync(a.dir, { recursive: true, force: true });
     fs.rmSync(b.dir, { recursive: true, force: true });

@@ -1,34 +1,36 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Porownywanie wyrazen polityk
+// Comparing policy expressions
 // ---------------------------------------------------------------------------
 //
-// PROBLEM. Postgres nie przechowuje tekstu, ktory napisales. Przechowuje drzewo
-// i odtwarza z niego tekst na zadanie. To, co wroci, prawie nigdy nie jest tym,
-// co poszlo:
+// PROBLEM. Postgres does not store the text you wrote. It stores a tree
+// and reconstructs text from it on demand. What comes back is almost never
+// what went in:
 //
-//   w migracji        (select auth.uid()) = user_id
-//   pg_get_expr()     (( SELECT auth.uid() AS uid) = user_id)
+//   in the migration    (select auth.uid()) = user_id
+//   pg_get_expr()       (( SELECT auth.uid() AS uid) = user_id)
 //
-// Doszly nawiasy obejmujace calosc i alias kolumny w podzapytaniu. Porownanie
-// napis do napisu zglaszaloby tu rozjazd przy KAZDEJ polityce i utopilo sygnal
-// w halasie — a narzedzie, ktore zglasza wszystko, nie zglasza niczego.
+// Parentheses wrapping the whole expression and a column alias in the
+// subquery were added. A string-to-string comparison would report drift on
+// EVERY policy and drown the signal in noise — and a tool that reports
+// everything reports nothing.
 //
-// CO ROBIMY. Obie strony sprowadzamy do strumienia tokenow i zdejmujemy dwie
-// rzeczy, ktore Postgres dokłada sam:
-//   1. nawiasy obejmujace cale wyrazenie,
-//   2. aliasy listy select (`as cos` tuz przed `)`, `,` albo `from`).
+// WHAT WE DO. We reduce both sides to a token stream and strip two things
+// that Postgres adds itself:
+//   1. parentheses wrapping the whole expression,
+//   2. select-list aliases (`as something` just before `)`, `,`, or `from`).
 //
-// CZEGO TO NIE ZALATWIA — i mowimy o tym wprost w raporcie. Postgres przepisuje
-// tez rzutowania (`cast(x as text)` -> `(x)::text`), rozwija nazwy operatorow
-// i domyka nazwy schematow. Roznica w tresci wyrazenia jest wiec sygnalem
-// "spojrz na to okiem", a nie dowodem rozjazdu. Sama obecnosc albo brak USING
-// i WITH CHECK jest juz twarda: tego Postgres nie dokłada ani nie gubi.
+// WHAT THIS DOES NOT FIX — and we say so plainly in the report. Postgres
+// also rewrites casts (`cast(x as text)` -> `(x)::text`), expands operator
+// names, and qualifies schema names. A difference in expression body is
+// therefore a "look at this yourself" signal, not proof of drift. The mere
+// presence or absence of USING and WITH CHECK is already hard: Postgres
+// neither adds nor drops those.
 
 const { tokenize } = require('./tokenizer');
 
-/** Zdejmuje nawiasy obejmujace cale wyrazenie, tyle razy, ile trzeba. */
+/** Strips parentheses wrapping the whole expression, as many times as needed. */
 function stripOuterParens(toks) {
   let t = toks;
   for (;;) {
@@ -51,7 +53,7 @@ function stripOuterParens(toks) {
   }
 }
 
-/** Usuwa aliasy listy select, ktore pg_get_expr() dopisuje sam. */
+/** Removes select-list aliases that pg_get_expr() adds itself. */
 function dropSelectAliases(toks) {
   const out = [];
   for (let i = 0; i < toks.length; i++) {
@@ -78,7 +80,7 @@ function render(toks) {
   }).join(' ');
 }
 
-/** @param {string|Array} input tekst wyrazenia albo gotowe tokeny */
+/** @param {string|Array} input expression text or already-tokenized input */
 function normalizeExpr(input) {
   if (input === null || input === undefined) return null;
   const toks = typeof input === 'string' ? tokenize(input) : input;

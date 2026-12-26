@@ -1,23 +1,23 @@
 'use strict';
 
-// Zbior kontroli: jeden fakt w kodzie, i kazde zdanie mierzone wobec niego.
+// Check set: one fact in the code, and every statement measured against it.
 //
-// DLACZEGO TO POWSTALO. Zbior kontroli byl wypisany recznie w trzech
-// miejscach, ktore czyta czlowiek, zanim czemukolwiek tu zaufa: tabela
-// „Scope" na obu stronach, przelaczniki `--no-*` w pomocy i bezimienna
-// tablica osmiu nazw zmiennych w bin/supadrift.js, ktora liczy, ile kontroli
-// wylaczono. Nic ich ze sobą nie zestawiało.
+// WHY THIS EXISTS. The check set was listed by hand in three places a person
+// reads before trusting anything here: the "Scope" table on both pages, the
+// `--no-*` switches in help, and the unnamed array of eight variable names
+// in bin/supadrift.js that counts how many checks were turned off. Nothing
+// compared them to each other.
 //
-// Kontrola dopisana bez wiersza w tabeli to kontrola, o ktorej nikt nie wie,
-// ze chodzi. Wiersz bez kontroli to obietnica, ktorej nic nie spelnia.
-// A `notApplicable` bylo trzecia reczna kopia tej samej listy.
+// A check added without a table row is a check nobody knows is running.
+// A row without a check is a promise nothing fulfills.
+// And `notApplicable` was a third hand-written copy of the same list.
 //
-// To jest ten sam ksztalt, ktory znalazl sie w looks-clean: naglowek
-// polecenia obiecywal wezszy zbior niz wiersz bezposrednio pod nim, a dwie
-// bramki stały zielone nad sprzecznością, bo żadna nie zestawiała ich ze
-// sobą. Naprawa jest ta sama: NIE porownywac dwoch napisow ze soba, tylko
-// kazdy napis z KODEM. src/checks.js jest faktem, tabela i pomoc sa
-// twierdzeniami o nim.
+// This is the same shape found in looks-clean: the command header promised
+// a narrower set than the line directly under it, and two gates stayed green
+// over the contradiction because neither compared them to each other.
+// The fix is the same: do NOT compare two strings to each other; compare
+// each string to the CODE. src/checks.js is the fact; the table and help
+// are claims about it.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -35,68 +35,69 @@ const help = () => {
   return (r.stdout || '') + (r.stderr || '');
 };
 
-// Wiersze tabeli „Scope": pierwsza komorka to nazwa kontroli.
+// "Scope" table rows: the first cell is the check name.
 function scopeRows(page, heading) {
   const lines = fs.readFileSync(path.join(ROOT, page), 'utf8').split(/\r?\n/);
   const at = lines.findIndex((l) => l.trim() === heading);
-  assert.notEqual(at, -1, page + ': nie ma naglowka ' + heading);
+  assert.notEqual(at, -1, page + ': missing heading ' + heading);
   const rows = [];
   for (let i = at + 1; i < lines.length; i++) {
     const l = lines[i];
     if (!/^\s*\|/.test(l)) { if (rows.length) break; else continue; }
     const cells = l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-    if (/^-+$/.test(cells[0].replace(/:/g, ''))) continue;      // linia oddzielajaca
+    if (/^-+$/.test(cells[0].replace(/:/g, ''))) continue;      // separator line
     rows.push(cells[0].replace(/`/g, ''));
   }
   return rows;
 }
 
-test('kazda kontrola ma wiersz w tabeli Scope na obu stronach', () => {
+test('every check has a row in the Scope table on both pages', () => {
   for (const [page, heading, lang] of [
     ['docs/reference.md', '## Scope', 'en'],
     ['README.pl.md', '## Zakres', 'pl'],
   ]) {
     const rows = scopeRows(page, heading);
-    // eventTriggerResult dzieli nazwe z triggerResult — jeden wiersz na NAZWE,
-    // bo tak to czyta czlowiek: „wyzwalacze" to jedna pozycja tabeli.
+    // eventTriggerResult shares a name with triggerResult — one row per NAME,
+    // because that is how a person reads it: "triggers" is one table entry.
     const names = [...new Set(CHECKS.map((c) => c[lang]))];
     const missing = names.filter((n) => !rows.some((r) => r === n));
-    assert.deepEqual(missing, [], page + ': tabela nie wymienia: ' + missing.join(', '));
+    assert.deepEqual(missing, [], page + ': table does not list: ' + missing.join(', '));
   }
 });
 
-test('kazdy przelacznik --no-* z listy kontroli jest w pomocy', () => {
+test('every --no-* switch from the check list is in help', () => {
   const h = help();
   const missing = CHECK_FLAGS.filter((f) => !h.includes(f));
-  assert.deepEqual(missing, [], 'pomoc nie oferuje: ' + missing.join(', '));
+  assert.deepEqual(missing, [], 'help does not offer: ' + missing.join(', '));
 });
 
-// W DRUGA STRONE, i to jest ta polowa, ktorej brak przepuscil pierwotna wade.
-// Bramka sprawdzajaca tylko „czy kazda kontrola ma napis" przechodzi nad
-// napisem, za ktorym nie stoi zadna kontrola.
-test('kazdy przelacznik --no-* z pomocy wylacza istniejaca kontrole', () => {
+// THE OTHER DIRECTION, and this is the half whose absence let the original
+// defect through. A gate that only asks "does every check have a label"
+// walks past a label that no check stands behind.
+test('every --no-* switch in help turns off an existing check', () => {
   const h = help();
   const inHelp = [...new Set([...h.matchAll(/^\s+(--no-[a-z-]+)/gm)].map((m) => m[1]))];
-  // --no-policy-expr i --no-fix nie wylaczaja KONTROLI: pierwszy zwęża
-  // porownanie polityk, drugi tylko nie drukuje migracji naprawczej.
-  const NOT_A_CHECK = { '--no-policy-expr': 'zawezenie porownania, nie kontrola', '--no-fix': 'tylko wydruk' };
+  // --no-policy-expr and --no-fix do not turn off a CHECK: the first narrows
+  // policy comparison, the second only skips printing the repair migration.
+  const NOT_A_CHECK = { '--no-policy-expr': 'narrows comparison, not a check', '--no-fix': 'print only' };
   const orphans = inHelp.filter((f) => !CHECK_FLAGS.includes(f) && !NOT_A_CHECK[f]);
-  assert.deepEqual(orphans, [], 'pomoc oferuje przelaczniki bez kontroli: ' + orphans.join(', '));
+  assert.deepEqual(orphans, [], 'help offers switches with no check: ' + orphans.join(', '));
 });
 
-test('nieDotyczy liczy kontrole, nie pozycje', () => {
-  const wszystkie = {};
-  for (const c of CHECKS) wszystkie[c.key] = [];
-  assert.equal(switchedOff(wszystkie), 0, 'nic nie wylaczone');
+test('notApplicable counts checks, not entries', () => {
+  const all = {};
+  for (const c of CHECKS) all[c.key] = [];
+  assert.equal(switchedOff(all), 0, 'nothing switched off');
 
-  const bezTabel = { ...wszystkie, tableResult: null };
-  assert.equal(switchedOff(bezTabel), 1, '--no-tables to JEDNA kontrola');
+  const withoutTables = { ...all, tableResult: null };
+  assert.equal(switchedOff(withoutTables), 1, '--no-tables is ONE check');
 
-  // --no-triggers zdejmuje dwie kontrole, i tak ma byc liczone: wyzwalacze
-  // tabelowe i zdarzeniowe to dwa rozne porownania pod jednym przelacznikiem.
-  const bezWyzwalaczy = { ...wszystkie, triggerResult: null, eventTriggerResult: null };
-  assert.equal(switchedOff(bezWyzwalaczy), 2, '--no-triggers to dwie kontrole');
+  // --no-triggers removes two checks, and that is how it should be counted:
+  // table triggers and event triggers are two different comparisons under
+  // one switch.
+  const withoutTriggers = { ...all, triggerResult: null, eventTriggerResult: null };
+  assert.equal(switchedOff(withoutTriggers), 2, '--no-triggers is two checks');
 
-  const nic = {};
-  assert.equal(switchedOff(nic), CHECKS.length, 'brak wyniku liczy sie jak wylaczona');
+  const none = {};
+  assert.equal(switchedOff(none), CHECKS.length, 'a missing result counts as switched off');
 });

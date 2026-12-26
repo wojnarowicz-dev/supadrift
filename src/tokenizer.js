@@ -1,49 +1,49 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Tokenizer SQL
+// SQL tokenizer
 // ---------------------------------------------------------------------------
 //
-// PO CO WLASNY, A NIE PARSER DRZEWA. GRANT i REVOKE to plaskie, regularne DDL —
-// pelne drzewo skladniowe nic tu nie dodaje, a kosztuje zaleznosc i gramatyke,
-// ktora trzeba utrzymywac razem z kazda wersja Postgresa.
+// WHY OUR OWN, AND NOT A TREE PARSER. GRANT and REVOKE are flat, regular
+// DDL — a full syntax tree adds nothing here, and it costs a dependency and
+// a grammar that has to be maintained with every Postgres version.
 //
-// Jedyna pulapka jest jedna i konkretna: CYTOWANIE DOLAROWE. Cialo funkcji
-// plpgsql stoi miedzy $$ a $$ i jest pelne srednikow. Naiwne `sql.split(';')`
-// rozcina takie cialo na kawalki i wszystko dalej jest juz zgadywaniem.
-// Dlatego dzielenie na instrukcje idzie po TOKENACH, nie po znakach.
+// The one trap is specific: DOLLAR QUOTING. A plpgsql function body sits
+// between $$ and $$ and is full of semicolons. A naive `sql.split(';')`
+// cuts such a body into pieces and everything after that is guesswork.
+// That is why splitting into statements walks TOKENS, not characters.
 //
-// Poza $$ obslugujemy jeszcze to, co realnie wystepuje w migracjach:
-//   --  komentarz do konca wiersza
-//   /* */ komentarz blokowy — w Postgresie ZAGNIEZDZALNY, inaczej niz w C
-//   '...'   z podwojeniem ''    E'...' z odwrotnym ukosnikiem
-//   "..."   identyfikator z podwojeniem ""
-//   $1      parametr pozycyjny — NIE jest poczatkiem cytowania dolarowego
+// Besides $$, we also handle what actually appears in migrations:
+//   --  comment to end of line
+//   /* */ block comment — NESTABLE in Postgres, unlike in C
+//   '...'   with doubled ''    E'...' with backslash
+//   "..."   identifier with doubled ""
+//   $1      positional parameter — NOT the start of dollar quoting
 
 const IDENT_START = /[A-Za-z_\u0080-\uFFFF]/;
 const IDENT_CHAR = /[A-Za-z0-9_\u0080-\uFFFF]/;
 const DIGIT = /[0-9]/;
 
-// $$ albo $tag$ — ale nie $1
+// $$ or $tag$ — but not $1
 const DOLLAR_TAG = /^\$([A-Za-z_\u0080-\uFFFF][A-Za-z0-9_\u0080-\uFFFF]*)?\$/;
 
 /**
  * @typedef {{t:'word'|'str'|'dollar'|'num'|'punct', v:string, q?:boolean, pos:number, line:number}} Token
- * `word` bez cudzyslowu jest zawsze male literami (SQL jest niewrazliwy na
- * wielkosc). `q:true` znaczy "byl w cudzyslowie" — wtedy v zachowuje wielkosc
- * i nie jest slowem kluczowym.
+ * An unquoted `word` is always lowercase (SQL is case-insensitive).
+ * `q:true` means "was quoted" — then v keeps its case and is not a keyword.
  */
 
 /**
  * @param {string} sql
- * @param {object[]} [issues] zbiera uszkodzenia pliku; patrz uwaga nizej
+ * @param {object[]} [issues] collects file damage; see the note below
  * @returns {Token[]}
  *
- * USZKODZENIA. Tokenizer jest z zalozenia wyrozumialy — na urwanym pliku nie
- * wywala sie, tylko dochodzi do konca. To dobre dla odpornosci i FATALNE dla
- * zaufania: plik uciety w polowie ciala funkcji dawalby "funkcje", zero uwag
- * i raport "czysto". Dlatego kazde niedomkniecie ladu je w `issues`, a warstwa
- * wyzej robi z tego blad krytyczny. Cichy brak odczytu jest gorszy niz awaria.
+ * DAMAGE. The tokenizer is forgiving by design — on a truncated file it
+ * does not throw, it runs to the end. That is good for robustness and FATAL
+ * for trust: a file cut in the middle of a function body would yield a
+ * "function", zero notes, and a "clean" report. So every unclosed construct
+ * lands in `issues`, and the layer above turns that into a fatal error.
+ * A silent failure to read is worse than a crash.
  */
 function tokenize(sql, issues = []) {
   /** @type {Token[]} */
@@ -58,14 +58,14 @@ function tokenize(sql, issues = []) {
     if (c === '\n') { line++; i++; continue; }
     if (c === ' ' || c === '\t' || c === '\r' || c === '\f' || c === '\v') { i++; continue; }
 
-    // komentarz do konca wiersza
+    // comment to end of line
     if (c === '-' && sql[i + 1] === '-') {
       const e = sql.indexOf('\n', i);
       i = e === -1 ? n : e;
       continue;
     }
 
-    // komentarz blokowy, zagniezdzalny
+    // nestable block comment
     if (c === '/' && sql[i + 1] === '*') {
       const startLine = line;
       let depth = 1;
@@ -82,7 +82,7 @@ function tokenize(sql, issues = []) {
       continue;
     }
 
-    // cytowanie dolarowe — cala rzecz, dla ktorej ten plik istnieje
+    // dollar quoting — the whole reason this file exists
     if (c === '$') {
       const m = DOLLAR_TAG.exec(sql.slice(i, i + 256));
       if (m) {
@@ -99,7 +99,7 @@ function tokenize(sql, issues = []) {
         i = stop;
         continue;
       }
-      // $1, $2 — parametr pozycyjny
+      // $1, $2 — positional parameter
       if (DIGIT.test(sql[i + 1] || '')) {
         let j = i + 1;
         while (j < n && DIGIT.test(sql[j])) j++;
@@ -112,7 +112,7 @@ function tokenize(sql, issues = []) {
       continue;
     }
 
-    // literaly z prefiksem: E'...' (ukosniki), B'...', X'...', U&'...'
+    // prefixed literals: E'...' (backslashes), B'...', X'...', U&'...'
     if (/[eEbBxX]/.test(c) && sql[i + 1] === "'") {
       const r = readQuoted(sql, i + 1, "'", /[eE]/.test(c), line, issues);
       out.push({ t: 'str', v: r.value, pos: i, line });
@@ -144,7 +144,7 @@ function tokenize(sql, issues = []) {
     if (DIGIT.test(c)) {
       let j = i;
       while (j < n && /[0-9.eE+\-]/.test(sql[j])) {
-        // wykladnik: + i - tylko zaraz po e/E
+        // exponent: + and - only immediately after e/E
         if ((sql[j] === '+' || sql[j] === '-') && !/[eE]/.test(sql[j - 1])) break;
         j++;
       }
@@ -180,14 +180,14 @@ function readQuoted(sql, start, quote, backslash, line, issues = []) {
     if (c === '\n') ln++;
     if (backslash && c === BSLASH && i + 1 < n) { value += sql[i + 1]; i += 2; continue; }
     if (c === quote) {
-      if (sql[i + 1] === quote) { value += quote; i += 2; continue; } // podwojenie
+      if (sql[i + 1] === quote) { value += quote; i += 2; continue; } // doubling
       i++;
       return { value, next: i, line: ln };
     }
     value += c;
     i++;
   }
-  // Doszlismy do konca pliku bez zamykajacego cudzyslowu — plik jest urwany.
+  // We reached end of file without a closing quote — the file is truncated.
   issues.push({
     kind: quote === "'" ? 'niedomkniety-literal' : 'niedomkniety-identyfikator',
     line,
@@ -196,7 +196,7 @@ function readQuoted(sql, start, quote, backslash, line, issues = []) {
 }
 
 /**
- * Dzieli strumien tokenow na instrukcje po sredniku na poziomie zerowym.
+ * Splits the token stream into statements at a semicolon at depth zero.
  * @returns {{tokens:Token[], line:number, start:number, end:number}[]}
  */
 function splitStatements(sql, issues = []) {

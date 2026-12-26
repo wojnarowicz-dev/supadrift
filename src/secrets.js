@@ -1,20 +1,21 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Poswiadczenia: skad wolno je brac i jak nie dac im wyciec
+// Credentials: where they may come from, and how not to let them leak
 // ---------------------------------------------------------------------------
 //
-// ZASADA. Adres polaczenia i klucz przychodza WYLACZNIE ze zmiennej
-// srodowiskowej albo z pliku .env. Nigdy z argumentu wiersza polecen.
+// RULE. The connection address and key come ONLY from an environment
+// variable or from a .env file. Never from a command-line argument.
 //
-// Argument nie jest prywatny. Laduje w historii powloki (~/.bash_history,
-// ConsoleHost_history.txt), w logu CI, w `ps` widocznym dla kazdego uzytkownika
-// maszyny i w komunikacie o bledzie, ktory czlowiek wkleja potem do zgloszenia.
-// Zmienna srodowiskowa nie jest doskonala, ale nie zostaje na dysku po sesji.
+// An argument is not private. It lands in shell history (~/.bash_history,
+// ConsoleHost_history.txt), in the CI log, in `ps` visible to every user
+// on the machine, and in an error message that a person later pastes into
+// a ticket. An environment variable is not perfect, but it does not stay
+// on disk after the session.
 //
-// Dlatego supadrift ODMAWIA startu, gdy zobaczy poswiadczenie w argv — nie
-// ostrzega, tylko konczy. Ostrzezenie, ktore da sie przewinac, nie chroni
-// niczego: klucz jest juz wtedy w historii.
+// So supadrift REFUSES to start when it sees a credential in argv — it
+// does not warn, it exits. A warning that can be scrolled past protects
+// nothing: the key is already in history by then.
 
 const fs = require('fs');
 const path = require('path');
@@ -22,7 +23,7 @@ const { t, detectLang } = require('./lang');
 
 const ENV_KEYS = ['SUPADRIFT_DB_URL', 'SUPABASE_DB_URL', 'DATABASE_URL'];
 
-// Ksztalty, ktore nigdy nie maja prawa pojawic sie w argumencie.
+// Shapes that must never appear in an argument.
 const CREDENTIAL_SHAPES = [
   { re: /^postgres(ql)?:\/\//i, what: 'credPostgresUrl' },
   { re: /^sb_secret_/, what: 'credServiceKey' },
@@ -30,7 +31,7 @@ const CREDENTIAL_SHAPES = [
   { re: /^eyJ[A-Za-z0-9_-]{10,}\./, what: 'credJwt' },
 ];
 
-/** Zatrzymuje program, jesli ktorykolwiek argument wyglada na poswiadczenie. */
+/** Stops the program if any argument looks like a credential. */
 function refuseCredentialsInArgv(argv, lang) {
   const language = lang || detectLang(argv, process.env);
   for (const raw of argv) {
@@ -45,7 +46,7 @@ function refuseCredentialsInArgv(argv, lang) {
   }
 }
 
-/** Minimalny czytnik .env. Nie loguje wartosci. */
+/** Minimal .env reader. Does not log values. */
 function loadDotenv(file) {
   const out = new Map();
   let text;
@@ -72,7 +73,7 @@ function loadDotenv(file) {
 }
 
 /**
- * Znajduje adres polaczenia. Kolejnosc: srodowisko procesu, potem .env.
+ * Finds the connection address. Order: process environment, then .env.
  * @returns {{url:string, source:string}|null}
  */
 function findConnectionString(opts = {}) {
@@ -90,11 +91,11 @@ function findConnectionString(opts = {}) {
 }
 
 /**
- * Ustawienia (nie poswiadczenia), ktore wolno podac takze w .env.
- * Bez tego czlowiek wpisuje SUPADRIFT_SSL_CA obok adresu, w tym samym pliku,
- * i nic sie nie dzieje — bo sterownik czyta wylacznie process.env. Roznica
- * "adres z .env dziala, a ustawienie obok nie" jest dokladnie tym rodzajem
- * niespodzianki, ktora kosztuje godzine.
+ * Settings (not credentials) that may also be given in .env.
+ * Without this, a person writes SUPADRIFT_SSL_CA next to the address, in
+ * the same file, and nothing happens — because the driver reads only
+ * process.env. The difference "the address from .env works, the setting
+ * next to it does not" is exactly the kind of surprise that costs an hour.
  */
 const SETTING_KEYS = [
   'SUPADRIFT_SSL_CA',
@@ -104,9 +105,10 @@ const SETTING_KEYS = [
 ];
 
 /**
- * Przenosi ustawienia z .env do process.env, ale NIGDY nie nadpisuje tego,
- * co juz stoi w srodowisku — jawnie podane ma pierwszenstwo nad plikiem.
- * @returns {string[]} nazwy przeniesionych kluczy
+ * Copies settings from .env into process.env, but NEVER overwrites what
+ * is already in the environment — an explicit value takes precedence over
+ * the file.
+ * @returns {string[]} names of the keys that were copied
  */
 function applyDotenvSettings(opts = {}) {
   const cwd = opts.cwd || process.cwd();
@@ -122,31 +124,31 @@ function applyDotenvSettings(opts = {}) {
   return applied;
 }
 
-// --- zaciemnianie -----------------------------------------------------------
+// --- redaction --------------------------------------------------------------
 
 const secrets = new Set();
 
-/** Rejestruje wartosc, ktora nigdy nie ma sie pojawic na wyjsciu. */
+/** Registers a value that must never appear in the output. */
 function registerSecret(value) {
   if (typeof value !== 'string') return;
   const v = value.trim();
   if (v.length >= 6) secrets.add(v);
-  // osobno samo haslo z adresu, bo biblioteki potrafia je wypisac w oderwaniu
+  // separately the password from the address, because libraries can print it on its own
   const m = /^[a-z+]+:\/\/([^:@/]+):([^@/]+)@/i.exec(v);
   if (m && m[2].length >= 4) secrets.add(decodeURIComponent(m[2]));
   if (m && m[2].length >= 4) secrets.add(m[2]);
 }
 
-/** Usuwa z tekstu wszystko, co moglo by byc poswiadczeniem. */
+/** Removes from the text everything that might be a credential. */
 function redact(text) {
   let s = String(text === undefined || text === null ? '' : text);
   for (const sec of secrets) {
     if (!sec) continue;
     s = s.split(sec).join('[USUNIETE]');
   }
-  // haslo w adresie, takze gdy nie bylo zarejestrowane
+  // password in an address, even when it was not registered
   s = s.replace(/([a-z+]+:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, '$1$2:[USUNIETE]@');
-  // tokeny o rozpoznawalnym ksztalcie
+  // tokens with a recognizable shape
   s = s.replace(/\bsb_secret_[A-Za-z0-9_-]+/g, 'sb_secret_[USUNIETE]');
   s = s.replace(/\bsbp_[A-Za-z0-9]+/g, 'sbp_[USUNIETE]');
   s = s.replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[USUNIETY-JWT]');
@@ -154,10 +156,10 @@ function redact(text) {
 }
 
 /**
- * Rejestruje wszystko, co identyfikuje CEL, a nie tylko poswiadczenie:
- * nazwe hosta i — dla Supabase — sam identyfikator projektu, ktory siedzi
- * takze w nazwie uzytkownika puli (`rola.<ref>`). Uzywane przy --hide-target,
- * gdy raport ma trafic do logu, ktory zobaczy ktos postronny.
+ * Registers everything that identifies the TARGET, not only the credential:
+ * the hostname and — for Supabase — the project id itself, which also sits
+ * in the pooler username (`role.<ref>`). Used with --hide-target, when the
+ * report will go to a log that a stranger will read.
  */
 function registerTarget(url) {
   try {
@@ -171,15 +173,15 @@ function registerTarget(url) {
       const dot = u.username.indexOf('.');
       if (dot > 0) secrets.add(u.username.slice(dot + 1));
     }
-  } catch { /* nierozpoznany adres — nie ma czego rejestrowac */ }
+  } catch { /* unrecognized address — nothing to register */ }
 }
 
-/** Krotki, nieodwracalny odcisk celu — pozwala odroznic dwa przebiegi. */
+/** A short, irreversible fingerprint of the target — lets two runs be told apart. */
 function fingerprint(value) {
   return require('crypto').createHash('sha256').update(String(value)).digest('hex').slice(0, 8);
 }
 
-/** Adres polaczenia w postaci nadajacej sie do wypisania. */
+/** The connection address in a form suitable for printing. */
 function describeTarget(url) {
   try {
     const u = new URL(url);

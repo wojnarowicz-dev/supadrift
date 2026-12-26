@@ -1,37 +1,38 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Kontrola zamiaru: funkcja, ktorej nie ma kto wolac
+// Intent check: a function nobody can call
 // ---------------------------------------------------------------------------
 //
-// Porownanie plikow z baza ma jedna slepa plamke i jest ona akurat tam, gdzie
-// boli najbardziej: NIE ZOBACZY BLEDU, W KTORYM PLIKI I BAZA MYLA SIE TAK SAMO.
-// W dniu, w ktorym migracja 20240115120000 weszla na produkcje, baza byla z nia
-// zgodna co do znaku. Rozjazd wynosil zero. Funkcja byla martwa.
+// Comparing files with the database has one blind spot, and it sits exactly
+// where it hurts most: IT WILL NOT SEE A BUG IN WHICH FILES AND DATABASE ARE
+// WRONG IN THE SAME WAY. On the day migration 20240115120000 went to
+// production, the database matched it character for character. Drift was
+// zero. The function was dead.
 //
-// Ta kontrola nie porownuje niczego z niczym. Patrzy na jeden obraz i pyta:
-// czy po tych uprawnieniach zostal ktokolwiek, kto moze te funkcje wywolac?
+// This check compares nothing with anything. It looks at one image and asks:
+// after these privileges, is there anyone left who can call this function?
 //
-//   REVOKE ... FROM public zdejmuje EXECUTE wszystkim, ktorzy mieli je tylko
-//   przez role `public` — a przy tworzeniu funkcji maja je tak wszyscy.
-//   Jesli po takim revoke nie ma zadnego GRANT EXECUTE, zostaje sam wlasciciel.
-//   Zaden klient Supabase nie laczy sie jako wlasciciel: edge functions chodza
-//   jako service_role, przegladarka jako anon albo authenticated. Funkcja jest
-//   wiec wywolywalna przez nikogo — i nikt tego nie zglosi, bo z punktu widzenia
-//   bazy uprawnienia sa dokladnie takie, jakie kazano ustawic.
+//   REVOKE ... FROM public removes EXECUTE from everyone who had it only
+//   through role `public` — and at function creation, everyone has it that
+//   way. If after such a revoke there is no GRANT EXECUTE, only the owner
+//   remains. No Supabase client connects as the owner: edge functions run
+//   as service_role, the browser as anon or authenticated. The function is
+//   therefore callable by nobody — and nobody will report it, because from
+//   the database's point of view the privileges are exactly as ordered.
 //
-// KIEDY TO NIE JEST BLAD — i dlatego tego nie zglaszamy:
+// WHEN THIS IS NOT A BUG — and why we do not report it:
 //
-//   1. Funkcja wyzwalacza (`returns trigger`, `returns event_trigger`).
-//      Postgres sprawdza EXECUTE do niej przy CREATE TRIGGER, a nie przy kazdym
-//      odpaleniu. Brak nadan jest tam stanem normalnym.
-//   2. Funkcja wolana wylacznie z ciala innej funkcji SECURITY DEFINER nalezacej
-//      do tego samego wlasciciela. W trakcie takiego wywolania biezacym
-//      uzytkownikiem JEST wlasciciel, wiec sprawdzenie przechodzi. To swiadomy
-//      i poprawny wzorzec, wiec zglaszamy go osobno i slabiej.
-//   3. Funkcja wpisana wprost na liste wyjatkow (--allow-owner-only).
+//   1. A trigger function (`returns trigger`, `returns event_trigger`).
+//      Postgres checks EXECUTE on it at CREATE TRIGGER, not on every
+//      firing. Missing grants are the normal state there.
+//   2. A function called only from the body of another SECURITY DEFINER
+//      function belonging to the same owner. During that call the current
+//      user IS the owner, so the check passes. This is a deliberate and
+//      correct pattern, so we report it separately and more weakly.
+//   3. A function listed explicitly on the exception list (--allow-owner-only).
 //
-// Reszta jest podejrzana i warta zdania w raporcie.
+// The rest is suspicious and worth a sentence in the report.
 
 const { OWNER } = require('./expected');
 const { withSetAside } = require('./summary');
@@ -57,10 +58,10 @@ function isTriggerFn(...fns) {
 }
 
 /**
- * Kto w tym zestawie funkcji wola funkcje o podanej nazwie z ciala SQL.
- * Dopasowanie jest po nazwie plus nawias — nie rozrozniamy przeciazen, bo do
- * oceny "czy ktos ja w ogole wola" to wystarcza, a przestrzelenie w te strone
- * kosztuje najwyzej lagodniejsze zgloszenie zamiast ostrego.
+ * Who in this set of functions calls the function of the given name from a
+ * SQL body. Matching is by name plus parenthesis — we do not distinguish
+ * overloads, because for "does anyone call it at all" that is enough, and
+ * a miss in that direction costs at most a milder finding instead of a sharp one.
  */
 function buildCallers(functions) {
   const byName = new Map();
@@ -69,14 +70,14 @@ function buildCallers(functions) {
     byName.get(f.name).push(f);
   }
 
-  const callers = new Map(); // nazwa -> [{text, securityDefiner, owner}]
+  const callers = new Map(); // name -> [{text, securityDefiner, owner}]
   for (const caller of functions.values()) {
     if (!caller.body) continue;
     for (const name of byName.keys()) {
       if (name === caller.name) continue;
-      // Wywolanie moze byc kwalifikowane schematem (public.f()) albo gole (f()).
-      // Kwalifikator dopuszczamy dowolny — nie rozrozniamy schematow, bo do
-      // pytania "czy ktos ja w ogole wola z SQL" to wystarcza.
+      // The call may be schema-qualified (public.f()) or bare (f()).
+      // We allow any qualifier — we do not distinguish schemas, because for
+      // the question "does anyone call it from SQL at all" that is enough.
       const re = new RegExp(
         '(^|[^A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*\\s*\\.\\s*)?' + escapeRe(name) + '\\s*\\(',
         'i'
@@ -94,10 +95,11 @@ function escapeRe(s) {
 }
 
 /**
- * Rola, ktora najpewniej powinna dostac EXECUTE. Nie zgadujemy z powietrza:
- * patrzymy na sasiadki. Najpierw na funkcje utworzone w tym samym pliku
- * migracji, potem na caly zestaw. Dokladnie tak rozpoznaje sie ten blad recznie
- * — "siostra z tej samej rodziny ma komplet, tej brakuje drugiej polowy pary".
+ * The role that most likely should receive EXECUTE. We do not guess from
+ * thin air: we look at neighbors. First at functions created in the same
+ * migration file, then at the whole set. This is exactly how the bug is
+ * recognized by hand — "the sibling from the same family has the full set;
+ * this one is missing the other half of the pair".
  */
 function suggestRole(fn, functions) {
   const tally = (pred) => {
@@ -125,15 +127,15 @@ function suggestRole(fn, functions) {
 }
 
 /**
- * @param {Map} expected obraz z migracji
- * @param {Map} actual   obraz z bazy
+ * @param {Map} expected image from the migrations
+ * @param {Map} actual   image from the database
  * @param {{allow?:string[]}} opts
  */
 function checkOwnerOnly(expected, actual, opts = {}) {
   const allow = new Set((opts.allow || []).map((s) => s.toLowerCase()));
-  // CO ZDJELA LISTA WYJATKOW. Bez tego zdjeta pozycja przestawala istniec
-  // i pole `explained` nie mialo jej z czego policzyc — patrz withSetAside
-  // w src/summary.js.
+  // WHAT THE EXCEPTION LIST SET ASIDE. Without this, a removed item stopped
+  // existing and the `explained` field had nothing to count it from — see
+  // withSetAside in src/summary.js.
   const setAside = [];
   const callersInMigrations = buildCallers(expected);
   const callersInDb = buildCallers(actual);
@@ -160,7 +162,7 @@ function checkOwnerOnly(expected, actual, opts = {}) {
       ...(callersInMigrations.get(ref.name) || []),
       ...(callersInDb.get(ref.name) || []),
     ]);
-    // Wolajaca SECURITY DEFINER tego samego wlasciciela usprawiedliwia brak nadan.
+    // A SECURITY DEFINER caller of the same owner excuses missing grants.
     const definerCallers = callers.filter((c) => c.securityDefiner === true);
 
     findings.push({
@@ -180,7 +182,7 @@ function checkOwnerOnly(expected, actual, opts = {}) {
     });
   }
 
-  // Najgorszy przypadek pierwszy: martwa po obu stronach i nikt jej nie wola z SQL.
+  // Worst case first: dead on both sides and nobody calls it from SQL.
   const rank = (f) => (f.excusedByDefinerCaller ? 2 : 0) + (f.where === 'w obu' ? 0 : 1);
   findings.sort((x, y) => rank(x) - rank(y) || (x.key < y.key ? -1 : 1));
   return withSetAside(findings, setAside);
@@ -204,30 +206,30 @@ function dedupe(list) {
 }
 
 // ---------------------------------------------------------------------------
-// Kontrola zamiaru dla tabel: RLS wlaczone, zero polityk
+// Intent check for tables: RLS enabled, zero policies
 // ---------------------------------------------------------------------------
 //
-// To ten sam ksztalt bledu co przy funkcjach, tylko o pietro wyzej. Wlaczenie
-// RLS bez zadnej polityki NIE jest bledem skladni ani rozjazdem — jest stanem,
-// w ktorym tabela przestaje byc widoczna dla wszystkich rol podlegajacych RLS.
-// Zostaja tylko role z BYPASSRLS (w Supabase: service_role) i wlasciciel, jesli
-// nie ma FORCE.
+// This is the same shape of bug as with functions, one floor up. Enabling
+// RLS with no policy is NOT a syntax error or drift — it is a state in
+// which the table stops being visible to every role subject to RLS.
+// Only roles with BYPASSRLS remain (on Supabase: service_role) and the
+// owner, if FORCE is not set.
 //
-// I TERAZ RZECZ NAJWAZNIEJSZA: te dwa przypadki wygladaja identycznie —
+// AND NOW THE MOST IMPORTANT THING: these two cases look identical —
 //
-//   a) tabela CELOWO wylacznie dla service_role, np. kolejka zdarzen,
-//      do ktorej siega tylko funkcja brzegowa;
-//   b) ktos wlaczyl RLS i zapomnial dopisac polityke.
+//   a) a table INTENTIONALLY for service_role only, e.g. an event queue
+//      that only an edge function reaches;
+//   b) someone enabled RLS and forgot to add a policy.
 //
-// Zadne zapytanie do bazy ich nie rozroznia, bo roznica siedzi w zamiarze,
-// a nie w katalogu. Dlatego jedynym uczciwym rozwiazaniem jest lista wyjatkow:
-// tabele z (a) wpisuje sie raz do konfiguracji i przestaja sie odzywac, a kazda
-// nowa tabela w tym stanie zglasza sie sama. Cisza znaczy wtedy "sprawdzone
-// i zamierzone", a nie "nie umiem sprawdzic".
+// No database query distinguishes them, because the difference sits in
+// intent, not in the catalog. So the only honest solution is an exception
+// list: tables from (a) are written once into the config and stop speaking
+// up, and every new table in this state reports itself. Silence then means
+// "checked and intended", not "I cannot check".
 
 function checkRlsWithoutPolicy(expectedTables, actualTables, expectedPolicies, actualPolicies, opts = {}) {
   const allow = new Set((opts.allow || []).map((s) => s.toLowerCase()));
-  const setAside = [];                                 // jak wyzej
+  const setAside = [];                                 // same as above
 
   const countBy = (policies) => {
     const n = new Map();

@@ -1,19 +1,19 @@
 'use strict';
 
-// Odczyt odpowiedzi `supabase db query --output json`.
+// Parsing the `supabase db query --output json` response.
 //
-// BYL BLAD: parseRows szukalo poczatku JSON-a przez indexOf('{'). Przy wyjsciu
-// w postaci golej tablicy `[ {...}, {...} ]` to przeskakuje nawias otwierajacy
-// i wchodzi w srodek pierwszego wiersza. JSON.parse konczy ten jeden obiekt
-// i potyka sie o przecinek za nim:
+// THERE WAS A BUG: parseRows looked for the start of JSON with indexOf('{').
+// On output that is a bare array `[ {...}, {...} ]` this skips the opening
+// bracket and walks into the middle of the first row. JSON.parse finishes
+// that one object and trips on the comma after it:
 //
 //   Unexpected non-whitespace character after JSON at position 571 (line 17 column 4)
 //
-// Galaz `if (Array.isArray(payload)) return payload;` byla przez to martwa —
-// nie dalo sie do niej dojsc, mimo ze byla napisana wlasnie na ten ksztalt.
+// The `if (Array.isArray(payload)) return payload;` branch was dead because
+// of this — it could not be reached, even though it was written for this shape.
 //
-// Ta sciezka nie miala zadnego testu, bo wymagala CLI i bazy. Nie wymaga.
-// parseRows to czysta funkcja: napis wchodzi, wiersze wychodza.
+// This path had no test because it needed the CLI and a database. It does not.
+// parseRows is a pure function: a string goes in, rows come out.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -25,7 +25,7 @@ const ROWS = [
   { schema: 'public', name: 'withdrawals', rls: false },
 ];
 
-/** Ksztalt obecny: obiekt z bariera przeciw wstrzyknieciu instrukcji. */
+/** Current shape: an object with a barrier against statement injection. */
 function objectShape(rows) {
   return JSON.stringify({
     boundary: 'f9adc146dffd8beec4621da6d9113876',
@@ -34,31 +34,32 @@ function objectShape(rows) {
   }, null, 2) + '\n';
 }
 
-/** Ksztalt golej tablicy. */
+/** Bare-array shape. */
 function arrayShape(rows) {
   return JSON.stringify(rows, null, 2) + '\n';
 }
 
-test('obiekt z polem rows — wiersze wychodza', () => {
+test('object with a rows field — rows come out', () => {
   assert.deepEqual(parseRows(objectShape(ROWS)), ROWS);
 });
 
-test('gola tablica wierszy — wiersze wychodza', () => {
-  // Kryterium jest tresc, nie brak wyjatku: przed naprawa ten test padal
-  // na JSON.parse, wiec musi sprawdzac takze, ze wiersze sa te same.
+test('bare array of rows — rows come out', () => {
+  // The criterion is the content, not the absence of an exception: before
+  // the fix this test failed on JSON.parse, so it must also check that the
+  // rows are the same.
   assert.deepEqual(parseRows(arrayShape(ROWS)), ROWS);
 });
 
-test('smieci przed JSON-em nie przeszkadzaja w zadnym z ksztaltow', () => {
+test('junk before the JSON does not interfere in either shape', () => {
   const noise = 'Initialising login role...\nConnecting to remote database\n';
   assert.deepEqual(parseRows(noise + objectShape(ROWS)), ROWS);
   assert.deepEqual(parseRows(noise + arrayShape(ROWS)), ROWS);
 });
 
-test('puste wyjscie jest bledem, nie pusta lista', () => {
-  // Pusta lista znaczy "baza nie ma nic takiego" i konczy sie raportem CZYSTO.
-  // Brak odpowiedzi znaczy "nie wiem". To nie jest to samo i nie moze wygladac
-  // tak samo.
+test('empty output is an error, not an empty list', () => {
+  // An empty list means "the database has nothing like that" and ends in a
+  // CLEAN report. No response means "I do not know". Those are not the same
+  // and must not look the same.
   assert.throws(() => parseRows(''), /returned no JSON/);
   assert.throws(() => parseRows('   \n'), /returned no JSON/);
 });

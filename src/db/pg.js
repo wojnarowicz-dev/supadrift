@@ -1,20 +1,20 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Sterownik: bezposrednie polaczenie do Postgresa
+// Driver: direct connection to Postgres
 // ---------------------------------------------------------------------------
 //
-// Sciezka zalecana. Adres bierzemy wylacznie ze zmiennej srodowiskowej albo
-// z .env (patrz src/secrets.js) i najlepiej wskazuje on role zalozona
-// specjalnie dla supadrift, bez zadnych uprawnien poza CONNECT — instrukcja
-// jest w README, w sekcji o polaczeniu.
+// The recommended path. We take the address only from an environment variable
+// or from .env (see src/secrets.js), and it should point at a role created
+// specifically for supadrift, with no privileges beyond CONNECT — the
+// instructions are in the README, in the Connecting section.
 //
-// Tylko odczyt jest tu wymuszony na trzy sposoby naraz:
-//   1. assertReadOnly() na kazdym zapytaniu, po naszej stronie,
-//   2. sesja ustawiona na read only,
-//   3. transakcja READ ONLY, zamykana przez ROLLBACK.
-// Zaden z nich nie wystarcza sam. Razem oznaczaja, ze zapis nie przejdzie
-// nawet przez pomylke w przyszlej zmianie w tym pliku.
+// Read-only is enforced here in three ways at once:
+//   1. assertReadOnly() on every query, on our side,
+//   2. the session set to read only,
+//   3. a READ ONLY transaction, closed with ROLLBACK.
+// None of them is enough on its own. Together they mean a write will not
+// go through even through a mistake in a future change to this file.
 
 const { assertReadOnly } = require('./readonly');
 const { registerSecret, describeTarget, redact } = require('../secrets');
@@ -22,18 +22,19 @@ const { t } = require('../lang');
 
 // TLS.
 //
-// Domyslnie weryfikujemy certyfikat. Pula Supabase przedstawia certyfikat
-// podpisany wlasnym CA, ktorego nie ma w magazynie zaufania Node'a — polaczenie
-// konczy sie wtedy bledem "self-signed certificate in certificate chain",
-// ZANIM haslo w ogole pojdzie w eter.
+// By default we verify the certificate. The Supabase pooler presents a
+// certificate signed by its own CA, which is not in Node's trust store — the
+// connection then fails with "self-signed certificate in certificate chain",
+// BEFORE the password even goes on the wire.
 //
-// Wlasciwa odpowiedzia jest wskazanie tego CA, a nie wylaczenie sprawdzania.
-// Certyfikat pobiera sie z panelu Supabase i podaje przez SUPADRIFT_SSL_CA.
-// Weryfikacja zostaje wtedy WLACZONA, tylko z innym kotwiczeniem zaufania.
+// The right answer is to point at that CA, not to turn verification off.
+// The certificate is downloaded from the Supabase dashboard and passed through
+// SUPADRIFT_SSL_CA. Verification then stays ON, only with a different trust
+// anchor.
 //
-// SUPADRIFT_SSL_NO_VERIFY=1 zostaje jako furtka na awarie, ale jest ostatnia
-// deska ratunku: wylacza uwierzytelnienie serwera, wiec polaczenie przestaje
-// bronic przed podstawieniem sie pod baze.
+// SUPADRIFT_SSL_NO_VERIFY=1 remains as an emergency hatch, but it is a last
+// resort: it disables server authentication, so the connection no longer
+// defends against impersonation of the database.
 function sslFor(url, lang) {
   const language = lang === 'pl' ? 'pl' : 'en';
   if (/[?&]sslmode=disable\b/i.test(url)) return false;
@@ -58,8 +59,8 @@ function sslFor(url, lang) {
     return { rejectUnauthorized: true, ca };
   }
 
-  // Weryfikacje certyfikatu mozna wylaczyc tylko jawnie i tylko przez
-  // srodowisko — nie ma na to przelacznika w wierszu polecen.
+  // Certificate verification can be turned off only explicitly and only
+  // through the environment — there is no command-line switch for it.
   if (process.env.SUPADRIFT_SSL_NO_VERIFY === '1') {
     return { rejectUnauthorized: false };
   }
@@ -87,11 +88,11 @@ async function open(url, opts = {}) {
     connectionTimeoutMillis: 15000,
   });
 
-  // Client jest EventEmitterem i potrafi zglosic blad ASYNCHRONICZNIE, juz po
-  // udanym polaczeniu — zerwana sesja, restart serwera, koniec limitu czasu.
-  // Zdarzenie 'error' bez sluchacza wywraca proces WEWNETRZNYM mechanizmem
-  // Node'a, ktory wypisuje surowy obiekt bledu i omija nasze redact().
-  // Ten sluchacz istnieje wylacznie po to, zeby taka droga nie istniala.
+  // Client is an EventEmitter and can report an error ASYNCHRONOUSLY, after
+  // a successful connection — a dropped session, a server restart, a timeout.
+  // An 'error' event with no listener crashes the process through Node's
+  // INTERNAL mechanism, which prints the raw error object and skips our
+  // redact(). This listener exists solely so that path does not exist.
   client.on('error', (e) => {
     process.stderr.write('\nsupadrift: ' + t(lang, 'pgAsyncError')
       + redact(e && e.message ? e.message : String(e)) + '\n');
@@ -115,7 +116,7 @@ async function open(url, opts = {}) {
       }
     },
     async close() {
-      try { await client.end(); } catch { /* zamykanie nie ma prawa zaslonic wyniku */ }
+      try { await client.end(); } catch { /* closing must not hide the result */ }
     },
   };
 }

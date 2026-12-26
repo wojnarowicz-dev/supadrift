@@ -1,12 +1,13 @@
 'use strict';
 
-// Tabele: RLS i FORCE.
+// Tables: RLS and FORCE.
 //
-// Sedno jest w pierwszym tescie. CREATE TABLE nie wlacza RLS — Postgres zostawia
-// tabele otwarta. Migracja, ktora tworzy tabele i nie mowi
-// `enable row level security`, opisuje wiec tabele BEZ ochrony, nawet jesli
-// w produkcyjnej bazie ochrona jest (bo ktos wlaczyl ja recznie albo zrobil to
-// wyzwalacz zdarzeniowy). Swieze srodowisko dostanie wtedy tabele otwarta.
+// The core is in the first test. CREATE TABLE does not enable RLS — Postgres
+// leaves the table open. A migration that creates a table and does not say
+// `enable row level security` therefore describes a table WITHOUT protection,
+// even if protection is on in the production database (because someone
+// enabled it by hand or an event trigger did). A fresh environment will
+// then get an open table.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -41,16 +42,16 @@ async function analyze(files, rows) {
   }
 }
 
-test('CREATE TABLE bez enable row level security znaczy tabela BEZ RLS', async () => {
+test('CREATE TABLE without enable row level security means a table WITHOUT RLS', async () => {
   const { expected } = await analyze(
     { '001.sql': 'create table public.t (id uuid primary key, x text);' }, []
   );
   const t = expected.tables.get('public.t');
-  assert.equal(t.rls, false, 'Postgres nie wlacza RLS przy tworzeniu tabeli');
+  assert.equal(t.rls, false, 'Postgres does not enable RLS when creating a table');
   assert.equal(t.force, false);
 });
 
-test('brak enable w migracji przy wlaczonym RLS w bazie to rozjazd', async () => {
+test('missing enable in the migration with RLS on in the database is drift', async () => {
   const { result } = await analyze(
     { '001.sql': 'create table public.t (id uuid primary key);' },
     [row('t', { rls: true })]
@@ -59,7 +60,7 @@ test('brak enable w migracji przy wlaczonym RLS w bazie to rozjazd', async () =>
   assert.deepEqual(result.different[0].flags, [{ flag: 'rls', inMigrations: false, inDb: true }]);
 });
 
-test('enable row level security jest odczytywane', async () => {
+test('enable row level security is read', async () => {
   const { result, expected } = await analyze(
     {
       '001.sql': 'create table public.t (id uuid primary key);\n'
@@ -71,7 +72,7 @@ test('enable row level security jest odczytywane', async () => {
   assert.equal(total(result), 0);
 });
 
-test('FORCE i NO FORCE — NO FORCE nie moze byc czytane jako FORCE', async () => {
+test('FORCE and NO FORCE — NO FORCE must not be read as FORCE', async () => {
   const a = await analyze(
     {
       '001.sql': 'create table public.t (id uuid);\n'
@@ -92,11 +93,11 @@ test('FORCE i NO FORCE — NO FORCE nie moze byc czytane jako FORCE', async () =
     },
     [row('t', { rls: true, force_rls: true })]
   );
-  assert.equal(b.expected.tables.get('public.t').force, false, 'NO FORCE musi wygrac');
+  assert.equal(b.expected.tables.get('public.t').force, false, 'NO FORCE must win');
   assert.deepEqual(b.result.different[0].flags, [{ flag: 'force', inMigrations: false, inDb: true }]);
 });
 
-test('disable row level security cofa wczesniejsze enable', async () => {
+test('disable row level security undoes an earlier enable', async () => {
   const { expected } = await analyze(
     {
       '001.sql': 'create table public.t (id uuid);\nalter table public.t enable row level security;',
@@ -107,7 +108,7 @@ test('disable row level security cofa wczesniejsze enable', async () => {
   assert.equal(expected.tables.get('public.t').rls, false);
 });
 
-test('cialo funkcji ze srednikami nie myli parsera tabel', async () => {
+test('a function body with semicolons does not confuse the table parser', async () => {
   const sql = [
     'create table public.t (id uuid primary key);',
     'create function public.f() returns trigger language plpgsql as $$',
@@ -120,11 +121,11 @@ test('cialo funkcji ze srednikami nie myli parsera tabel', async () => {
   ].join('\n');
   const { expected } = await analyze({ '001.sql': sql }, []);
   assert.deepEqual([...expected.tables.keys()], ['public.t'],
-    'ALTER TABLE w ciele funkcji nie jest instrukcja migracji');
+    'ALTER TABLE in a function body is not a migration statement');
   assert.equal(expected.tables.get('public.t').rls, true);
 });
 
-test('rename przenosi stan RLS na nowa nazwe', async () => {
+test('rename moves RLS state onto the new name', async () => {
   const { expected } = await analyze(
     {
       '001.sql': 'create table public.stara (id uuid);\n'
@@ -137,7 +138,7 @@ test('rename przenosi stan RLS na nowa nazwe', async () => {
   assert.equal(expected.tables.get('public.nowa').rls, true);
 });
 
-test('drop table usuwa tabele z obrazu', async () => {
+test('drop table removes the table from the image', async () => {
   const { expected } = await analyze(
     {
       '001.sql': 'create table public.t (id uuid);',
@@ -148,7 +149,7 @@ test('drop table usuwa tabele z obrazu', async () => {
   assert.equal(expected.tables.size, 0);
 });
 
-test('trzy kategorie dla tabel', async () => {
+test('three categories for tables', async () => {
   const { result } = await analyze(
     {
       '001.sql': 'create table public.tylko_w_plikach (id uuid);\n'
@@ -164,11 +165,11 @@ test('trzy kategorie dla tabel', async () => {
   assert.equal(result.different.length, 0);
 });
 
-test('alter table na tabeli spoza katalogu tez jest widziany', async () => {
+test('alter table on a table outside the directory is still seen', async () => {
   const { expected } = await analyze(
     { '001.sql': 'alter table public.obca enable row level security;' }, []
   );
   const t = expected.tables.get('public.obca');
-  assert.equal(t.declared, false, 'brak CREATE w tym katalogu');
+  assert.equal(t.declared, false, 'no CREATE in this directory');
   assert.equal(t.rls, true);
 });
