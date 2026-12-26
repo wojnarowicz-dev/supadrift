@@ -1,0 +1,45 @@
+name: False alarm or missed case
+description: It reported something that is fine, or stayed silent about something that is not.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Please use a small example instead of private code, and no keys or connection strings.
+  - type: textarea
+    id: sample
+    attributes:
+      label: Smallest example
+      description: The code or text that shows it.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What the tool said
+      description: Paste the part of the output that matters, including the rule or section of the report.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What it should have said, and why
+      description: One or two sentences.
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      placeholder: "npx supadrift --rls --migrations supabase/migrations"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and Node
+      placeholder: "supadrift --version, node --version"
+    validations:
+      required: true
