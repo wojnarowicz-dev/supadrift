@@ -13,7 +13,7 @@ const path = require('path');
 const { buildExpected } = require('../src/expected');
 const { introspect, searchPathOf } = require('../src/introspect');
 const { compare } = require('../src/compare');
-const { checkSecurityDefiner, classify, fmt } = require('../src/secdef');
+const { checkSecurityDefiner, classify, fmt, suggestFor } = require('../src/secdef');
 
 const row = (name, config) => ({
   schema: 'public', name, argtypes: [], owner: 'postgres', kind: 'f',
@@ -127,4 +127,10 @@ test('a database path of only pg_temp is not rewritten to public', async () => {
   assert.equal(finding.key, 'public.temp_only()');
   assert.equal(finding.inDb, null);
   assert.deepEqual(finding.suggestion.values, ['pg_temp']);
+});
+
+test('suggestFor keeps pg_temp when it is the only non-empty schema', () => {
+  const majority = { values: ['public', 'pg_temp'], why: 'majority' };
+  assert.deepEqual(suggestFor(['pg_temp'], majority).values, ['pg_temp']);
+  assert.deepEqual(suggestFor(['', 'pg_temp'], majority).values, ['pg_temp']);
 });
