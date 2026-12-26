@@ -39,7 +39,7 @@ NO CALLABLE ROLE  (1)
 
 ## CI
 
-Copy [`.github/workflows/example.yml`](../.github/workflows/example.yml) into the
+Copy [`examples/supadrift-workflow.yml`](../examples/supadrift-workflow.yml) into the
 repository that owns the migrations. Findings can go to GitHub code scanning
 with `--sarif`; details are in [In CI](#in-ci). This repository's own tests run
 from [`.github/workflows/ci.yml`](../.github/workflows/ci.yml).
@@ -856,7 +856,7 @@ and in the Security tab. That is the difference between a tool you have to
 remember and one that speaks up by itself.
 
 A ready file to copy:
-[`.github/workflows/example.yml`](../.github/workflows/example.yml).
+[`examples/supadrift-workflow.yml`](../examples/supadrift-workflow.yml).
 This repository's own test workflow is
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). In short:
 

@@ -205,7 +205,7 @@ function checkJsonBlock() {
 // --- 6. snippet YAML kontra prawdziwy file akcji ----------------------------
 
 function checkYaml() {
-  const workflowFile = path.join(ROOT, '.github', 'workflows', 'example.yml');
+  const workflowFile = path.join(ROOT, 'examples', 'supadrift-workflow.yml');
   if (!fs.existsSync(workflowFile)) { record('file akcji istnieje', false, workflowFile); return; }
   const workflow = readFile(workflowFile);
   const block = codeBlocks(readFile(EN)).find((b) => b.lang === 'yaml');
@@ -438,7 +438,7 @@ function checkPackageMetadata() {
     fs.existsSync(path.join(ROOT, 'LICENSE'))
     && !/WPISZ|PLACEHOLDER|<.*>/.test(readFile(path.join(ROOT, 'LICENSE'))),
     'author: ' + (pkg.author || '(missing)'));
-  const nodeVersion = /node-version: '(\d+)'/.exec(readFile(path.join(ROOT, '.github', 'workflows', 'example.yml')));
+  const nodeVersion = /node-version: '(\d+)'/.exec(readFile(path.join(ROOT, 'examples', 'supadrift-workflow.yml')));
   record('wersja Node w akcji spelnia engines z package.json',
     !!nodeVersion && Number(nodeVersion[1]) >= Number(String(pkg.engines.node).replace(/[^\d]/g, '')),
     'workflow: ' + (nodeVersion ? nodeVersion[1] : '?') + ', engines: ' + pkg.engines.node);
