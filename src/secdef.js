@@ -75,8 +75,11 @@ function suggestFor(searchPath, majority) {
     return { values: ["''"], why: 'pusta sciezka zostaje pusta' };
   }
   if (searchPath && searchPath.length) {
-    const withoutTemp = searchPath.filter((s) => s !== 'pg_temp' && s !== '');
-    if (withoutTemp.length) {
+    // Drop empty entries, but keep a path that is only pg_temp. That path is
+    // already accepted, and replacing it with public would change name lookup.
+    const schemas = searchPath.filter((s) => s !== '');
+    if (schemas.length) {
+      const withoutTemp = schemas.filter((s) => s !== 'pg_temp');
       return { values: withoutTemp.concat(['pg_temp']), why: 'dopisane pg_temp na koncu istniejacej listy' };
     }
   }

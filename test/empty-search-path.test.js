@@ -118,3 +118,13 @@ test('an empty entry inside a longer path is dropped from the repair SQL', async
   assert.deepEqual(finding.suggestion.values, ['public', 'pg_temp']);
   assert.equal(finding.suggestion.values.join(', '), 'public, pg_temp');
 });
+
+test('a database path of only pg_temp is not rewritten to public', async () => {
+  const { expected, actual } = await images(
+    { temp_only: '' }, { temp_only: ['search_path=pg_temp'] },
+  );
+  const [finding] = checkSecurityDefiner(expected, actual);
+  assert.equal(finding.key, 'public.temp_only()');
+  assert.equal(finding.inDb, null);
+  assert.deepEqual(finding.suggestion.values, ['pg_temp']);
+});
