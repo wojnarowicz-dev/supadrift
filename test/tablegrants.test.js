@@ -1,11 +1,11 @@
 'use strict';
 
-// Nadania na tabelach i kolumnach.
+// Grants on tables and columns.
 //
-// Kazdy z tych testow odpowiada bledowi, ktory ta kontrola popelnila, zanim
-// zostala skonfrontowana z prawdziwa baza. Kolejno: pusta linia bazowa,
-// nadania kolumnowe brane za tabelaryczne, oraz "on all tables in schema"
-// czytane jako tabela o nazwie "all".
+// Each of these tests corresponds to a bug this check made before it was
+// confronted with a real database. In order: an empty baseline, column
+// grants taken as table grants, and "on all tables in schema" read as a
+// table named "all".
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -36,8 +36,8 @@ function expectedFrom(files) {
   }
 }
 
-// Linia bazowa zawezona, dokladnie taka jak w sprawdzanym projekcie:
-// nowa tabela dostaje Dxtm dla anon/authenticated/service_role, bez SELECT.
+// Narrowed baseline, exactly as in the checked project:
+// a new table gets Dxtm for anon/authenticated/service_role, without SELECT.
 const DEFAULTS = [{
   schema: 'public', owner: 'postgres', objtype: 'r',
   acl: ['postgres=arwdDxtm/postgres', 'anon=Dxtm/postgres',
@@ -58,12 +58,13 @@ async function analyze(files, tableRows, columnRows = []) {
   return { e, findings: compareTableGrants(e.tables, at, ac, da, {}) };
 }
 
-// --- linia bazowa ------------------------------------------------------------
+// --- baseline ---------------------------------------------------------------
 
-test('linia bazowa z pg_default_acl jest uzywana, a nie pusty ACL', async () => {
-  // Migracja tworzy tabele i odbiera dostep anon/authenticated. service_role
-  // nie jest tu wymieniony ANI RAZU — a mimo to ma w bazie Dxtm z domyslnych
-  // uprawnien. Model bez linii bazowej zglosilby tu rozjazd, ktorego nie ma.
+test('the pg_default_acl baseline is used, not an empty ACL', async () => {
+  // The migration creates a table and revokes access from anon/authenticated.
+  // service_role is not mentioned here EVEN ONCE — and still has Dxtm in
+  // the database from default privileges. A model without a baseline would
+  // report drift here that does not exist.
   const { findings } = await analyze(
     {
       '001.sql': 'create table public.rate_limits (id uuid);\n'
@@ -74,7 +75,7 @@ test('linia bazowa z pg_default_acl jest uzywana, a nie pusty ACL', async () => 
   assert.deepEqual(findings, []);
 });
 
-test('brak linii bazowej w bazie daje rozjazd, bo tam service_role juz nie ma', async () => {
+test('a missing baseline in the database produces drift, because service_role is already gone there', async () => {
   const { findings } = await analyze(
     {
       '001.sql': 'create table public.rate_limits (id uuid);\n'
@@ -90,7 +91,7 @@ test('brak linii bazowej w bazie daje rozjazd, bo tam service_role juz nie ma', 
   }]);
 });
 
-test('grant all dokłada do linii bazowej pelny zestaw', async () => {
+test('grant all adds the full set on top of the baseline', async () => {
   const { findings } = await analyze(
     {
       '001.sql': 'create table public.t (id uuid);\n'
@@ -102,16 +103,16 @@ test('grant all dokłada do linii bazowej pelny zestaw', async () => {
   assert.deepEqual(findings, []);
 });
 
-test('MAINTAIN wchodzi do ALL dopiero od Postgresa 17', () => {
+test('MAINTAIN enters ALL only from Postgres 17', () => {
   assert.ok(allPrivsFor(170006).includes('maintain'));
   assert.ok(!allPrivsFor(160004).includes('maintain'));
 });
 
-// --- nadania kolumnowe -------------------------------------------------------
+// --- column grants ----------------------------------------------------------
 
-test('grant select (kolumny) nie jest nadaniem na tabeli', async () => {
-  // reviews: revoke all od anon/authenticated, potem sam SELECT na kolumnach.
-  // W relacl NIE MA wtedy anon ani authenticated — i tak ma byc.
+test('grant select (columns) is not a table grant', async () => {
+  // reviews: revoke all from anon/authenticated, then only SELECT on columns.
+  // relacl then has neither anon nor authenticated — and that is correct.
   const cols = ['id', 'author', 'body'];
   const { findings } = await analyze(
     {
@@ -129,7 +130,7 @@ test('grant select (kolumny) nie jest nadaniem na tabeli', async () => {
   assert.deepEqual(findings, []);
 });
 
-test('brakujaca kolumna w bazie jest zgloszona z nazwa kolumny', async () => {
+test('a missing column in the database is reported with the column name', async () => {
   const { findings } = await analyze(
     {
       '001.sql': 'create table public.reviews (id uuid, tajne text);\n'
@@ -145,7 +146,7 @@ test('brakujaca kolumna w bazie jest zgloszona z nazwa kolumny', async () => {
   ]);
 });
 
-test('nadanie kolumnowe w bazie, o ktorym migracje nie wiedza, jest zgloszone', async () => {
+test('a column grant in the database that migrations do not know about is reported', async () => {
   const { findings } = await analyze(
     {
       '001.sql': 'create table public.reviews (id uuid, tajne text);\n'
@@ -160,16 +161,16 @@ test('nadanie kolumnowe w bazie, o ktorym migracje nie wiedza, jest zgloszone', 
   ]);
 });
 
-test('revoke all na tabeli zdejmuje takze nadania kolumnowe', () => {
+test('revoke all on a table also removes column grants', () => {
   const ops = [
     { op: 'grant', all: false, privs: [], roles: ['anon'], columnPrivs: [{ name: 'select', columns: ['a'] }] },
     { op: 'revoke', all: true, privs: [], roles: ['anon'], columnPrivs: [] },
   ];
   const out = replay(ops, new Map(), 170006);
-  assert.equal(out.columns.size, 0, 'dokumentacja Postgresa: revoke na tabeli zdejmuje kolumny');
+  assert.equal(out.columns.size, 0, 'Postgres docs: revoke on a table removes columns');
 });
 
-test('kolejnosc migracji decyduje: revoke, potem grant kolumnowy, zostaje grant', () => {
+test('migration order decides: revoke, then a column grant, the grant remains', () => {
   const ops = [
     { op: 'revoke', all: true, privs: [], roles: ['anon'], columnPrivs: [] },
     { op: 'grant', all: false, privs: [], roles: ['anon'], columnPrivs: [{ name: 'select', columns: ['a'] }] },
@@ -178,9 +179,9 @@ test('kolejnosc migracji decyduje: revoke, potem grant kolumnowy, zostaje grant'
   assert.deepEqual([...out.columns.get('a').get('anon')], ['select']);
 });
 
-// --- czytanie skladni --------------------------------------------------------
+// --- reading syntax ---------------------------------------------------------
 
-test('grant bez slowa TABLE tez jest nadaniem na tabeli', async () => {
+test('grant without the word TABLE is still a table grant', async () => {
   const e = expectedFrom({
     '001.sql': 'create table public.t (id uuid);\ngrant select on public.t to anon;',
   });
@@ -190,16 +191,16 @@ test('grant bez slowa TABLE tez jest nadaniem na tabeli', async () => {
   assert.deepEqual(ops[0].roles, ['anon']);
 });
 
-test('ON ALL TABLES IN SCHEMA nie tworzy tabeli o nazwie "all"', async () => {
+test('ON ALL TABLES IN SCHEMA does not create a table named "all"', async () => {
   const e = expectedFrom({
     '001.sql': 'revoke all on all tables in schema storage from anon, authenticated;',
   });
-  assert.deepEqual([...e.tables.keys()], [], 'zadnej tabeli, a juz na pewno nie public.all');
+  assert.deepEqual([...e.tables.keys()], [], 'no table at all, and certainly not public.all');
   assert.equal(e.notes.filter((n) => n.kind === 'hurtowe').length, 1,
-    'ale musi zostac odnotowane, bo obejmuje tabele');
+    'but it must still be recorded, because it covers tables');
 });
 
-test('lista uprawnien i lista rol sa czytane w calosci', async () => {
+test('the privilege list and the role list are read in full', async () => {
   const e = expectedFrom({
     '001.sql': 'create table public.t (id uuid);\n'
       + 'grant select, insert, update on table public.t to anon, authenticated, service_role;',
@@ -209,7 +210,7 @@ test('lista uprawnien i lista rol sa czytane w calosci', async () => {
   assert.deepEqual(op.roles, ['anon', 'authenticated', 'service_role']);
 });
 
-test('czesciowy revoke zdejmuje tylko wskazane uprawnienia', async () => {
+test('a partial revoke removes only the named privileges', async () => {
   const { findings } = await analyze(
     {
       '001.sql': 'create table public.t (id uuid);\n'
@@ -219,10 +220,10 @@ test('czesciowy revoke zdejmuje tylko wskazane uprawnienia', async () => {
     },
     [tab('t', ['postgres=arwdDxtm/postgres', 'service_role=Dxtm/postgres'])]
   );
-  assert.deepEqual(findings, [], 'zostaja truncate, references, trigger, maintain');
+  assert.deepEqual(findings, [], 'truncate, references, trigger, maintain remain');
 });
 
-test('grant/revoke na funkcji nie trafia do modelu tabel', async () => {
+test('grant/revoke on a function does not enter the table model', async () => {
   const e = expectedFrom({
     '001.sql': 'create function public.f() returns void as $$ begin end; $$;\n'
       + 'revoke all on function public.f() from public;\n'

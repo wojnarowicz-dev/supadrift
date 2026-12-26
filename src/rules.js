@@ -1,23 +1,23 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Katalog regul
+// Rule catalog
 // ---------------------------------------------------------------------------
 //
-// Identyfikatory powstaly razem z wyjsciem SARIF, bo wczesniej ich nie bylo —
-// raport tekstowy nazywal sekcje zdaniem po polsku i tyle. To za malo w dwoch
-// miejscach naraz: SARIF wymaga `ruleId`, a czlowiek szukajacy w logu CI
-// potrzebuje czegos, co da sie wkleic w grep.
+// Identifiers appeared together with SARIF output, because they did not exist
+// before — the text report named sections with a Polish sentence and that was
+// it. That is too little in two places at once: SARIF requires `ruleId`, and
+// a person searching a CI log needs something that can be pasted into grep.
 //
-// Dlatego ten sam identyfikator idzie do OBU wyjsc: do SARIF-a jako `ruleId`
-// i do raportu tekstowego w nawiasie kwadratowym przy kazdym zgloszeniu.
-// Rozjazd miedzy nimi bylby dokladnie tym rodzajem bledu, ktory to narzedzie
-// ma lapac u innych.
+// So the same identifier goes to BOTH outputs: to SARIF as `ruleId` and to
+// the text report in square brackets on every finding. A mismatch between
+// them would be exactly the kind of bug this tool is meant to catch in others.
 //
-// POZIOM. Wszystko jest `note`, nigdy `error` — patrz README, sekcja "W CI".
-// Krotko: czesc zgloszen to twarde fakty z katalogu, ale czesc (tresc wyrazen
-// polityk, klauzula WHEN, kontrole zamiaru) wymaga decyzji czlowieka, a alert,
-// ktory blokuje, zostaje wylaczony po tygodniu i wtedy nie zglasza juz nic.
+// LEVEL. Everything is `note`, never `error` — see README, the "In CI"
+// section. Briefly: some findings are hard facts from the catalog, but some
+// (policy expression bodies, the WHEN clause, intent checks) need a human
+// decision, and an alert that blocks gets switched off after a week and then
+// reports nothing at all.
 
 const RULES = [
   {

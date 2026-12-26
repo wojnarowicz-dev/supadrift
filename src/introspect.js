@@ -1,24 +1,24 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Obraz RZECZYWISTY — odczytany z bazy
+// ACTUAL image — read from the database
 // ---------------------------------------------------------------------------
 //
-// Jedno zapytanie, stale, bez sklejania z czymkolwiek z zewnatrz. Nie ma tu
-// interpolacji, wiec nie ma czego wstrzyknac. Filtrowanie schematow robimy
-// po stronie JavaScriptu, zeby zapytanie moglo pozostac napisem stalym.
+// One query, constant, with nothing concatenated from the outside. There is
+// no interpolation here, so there is nothing to inject. Schema filtering is
+// done on the JavaScript side so the query can remain a constant string.
 //
-// CO CZYTAMY I DLACZEGO AKURAT TO
-//   proargtypes  typy argumentow WEJSCIOWYCH — to one, a nie nazwy, tworza
-//                tozsamosc funkcji w Postgresie; po nich laczymy z migracja
-//   proacl       lista uprawnien; NULL znaczy "domyslne", czyli wlasciciel
-//                plus EXECUTE dla `public` — i to NULL jest cala pulapka,
-//                bo wyglada jak "brak uprawnien", a znaczy "dla wszystkich"
-//   proowner     wlasciciel; jego wpis pomijamy przy porownaniu, bo po stronie
-//                migracji nikt go nie zapisuje jawnie
-//   pg_depend    odsiewamy funkcje nalezace do rozszerzen (deptype 'e') —
-//                pgcrypto czy uuid-ossp nigdy nie beda w katalogu migracji
-//                i zglaszanie ich jako rozjazd byloby samym halasem
+// WHAT WE READ AND WHY THIS IN PARTICULAR
+//   proargtypes  INPUT argument types — these, not names, form a function's
+//                identity in Postgres; we join to the migration on them
+//   proacl       privilege list; NULL means "default", that is the owner
+//                plus EXECUTE for `public` — and that NULL is the whole trap,
+//                because it looks like "no privileges" and means "for everyone"
+//   proowner     owner; we skip that entry when comparing, because on the
+//                migration side nobody writes it explicitly
+//   pg_depend    we filter out functions belonging to extensions (deptype 'e') —
+//                pgcrypto or uuid-ossp will never be in the migrations directory
+//                and reporting them as drift would be pure noise
 
 const SYSTEM_SCHEMAS = new Set(['pg_catalog', 'information_schema', 'pg_toast']);
 
@@ -50,7 +50,7 @@ const FUNCTIONS_SQL = [
   'order by 1, 2, 3',
 ].join('\n');
 
-// Tabele zwykle ('r') i partycjonowane ('p'). Widoki RLS nie dotyczy.
+// Ordinary tables ('r') and partitioned tables ('p'). RLS does not apply to views.
 const TABLES_SQL = [
   'select',
   '  n.nspname as schema,',
@@ -73,8 +73,8 @@ const TABLES_SQL = [
   'order by 1, 2',
 ].join('\n');
 
-// polroles zawierajace OID 0 znaczy `public` — czyli KAZDA rola, takze anon.
-// Zapisujemy to jawnie, bo pusty odbiorca latwo pomylic z brakiem odbiorcy.
+// polroles containing OID 0 means `public` — that is EVERY role, including anon.
+// We record this explicitly, because an empty grantee is easy to confuse with no grantee.
 const POLICIES_SQL = [
   'select',
   '  n.nspname as schema,',
@@ -99,9 +99,9 @@ const POLICIES_SQL = [
 
 const CMD_NAMES = { r: 'select', a: 'insert', w: 'update', d: 'delete', '*': 'all' };
 
-// Nadania kolumnowe siedza osobno, w pg_attribute.attacl. Tabela, ktora ich
-// uzywa, ma w relacl PUSTO dla tych rol — model bez tego zapytania zglaszalby
-// przy niej rozjazd, ktorego nie ma.
+// Column grants live separately, in pg_attribute.attacl. A table that uses
+// them has EMPTY relacl for those roles — a model without this query would
+// report drift on it that does not exist.
 const COLUMNS_SQL = [
   'select',
   '  n.nspname as schema,',
@@ -117,9 +117,9 @@ const COLUMNS_SQL = [
   'order by 1, 2, 3',
 ].join('\n');
 
-// Linia bazowa nowej tabeli. W Supabase ALTER DEFAULT PRIVILEGES jest ustawione
-// poza migracjami, wiec swiezo utworzona tabela NIE startuje z pustym ACL.
-// Bez tego kazda tabela wygladalaby na rozjechana.
+// Baseline for a new table. On Supabase, ALTER DEFAULT PRIVILEGES is set
+// outside migrations, so a freshly created table does NOT start with an empty ACL.
+// Without this, every table would look drifted.
 const DEFAULT_ACL_SQL = [
   'select',
   "  coalesce(n.nspname, '') as schema,",
@@ -132,15 +132,15 @@ const DEFAULT_ACL_SQL = [
   "where d.defaclobjtype = 'r'",
 ].join('\n');
 
-// WYZWALACZE.
+// TRIGGERS.
 //
-// `not t.tgisinternal` jest tu warunkiem koniecznym, nie kosmetyka: Postgres
-// zaklada wlasne, ukryte wyzwalacze dla KAZDEGO klucza obcego. Bez tego filtru
-// raport tonalby w pozycjach typu "RI_ConstraintTrigger_c_12345", ktorych nikt
-// nigdy nie napisze w migracji.
+// `not t.tgisinternal` is a necessary condition here, not cosmetics: Postgres
+// creates its own hidden triggers for EVERY foreign key. Without this filter
+// the report would drown in items like "RI_ConstraintTrigger_c_12345", which
+// nobody will ever write in a migration.
 //
-// tgtype to maska bitowa; dekodujemy ja w JavaScripcie (patrz decodeTgType),
-// bo to czytelniejsze niż siedem wyrazen CASE w SQL.
+// tgtype is a bitmask; we decode it in JavaScript (see decodeTgType),
+// because that is clearer than seven CASE expressions in SQL.
 const TRIGGERS_SQL = [
   'select',
   '  n.nspname as schema,',
@@ -172,8 +172,8 @@ const TRIGGERS_SQL = [
   'order by 1, 2, 3',
 ].join('\n');
 
-// Wyzwalacze zdarzeniowe sa obiektem CALEJ BAZY, nie schematu — dlatego nie ma
-// tu filtra po nspname i dlatego nie da sie ich przypisac do zadnej tabeli.
+// Event triggers are objects of the WHOLE DATABASE, not of a schema — that is
+// why there is no nspname filter here and why they cannot be assigned to any table.
 const EVENT_TRIGGERS_SQL = [
   'select',
   '  e.evtname as name,',
@@ -225,9 +225,9 @@ async function introspect(driver, opts = {}) {
       argtypes,
       text: sigText(schema, name, argtypes),
       kind: row.kind === 'p' ? 'procedure' : 'function',
-      // Typ zwracany i cialo sluza wylacznie do odsiania wyzwalaczy i do grafu
-      // wywolan. Cialo nigdy nie trafia do raportu — jest tresc z bazy, wiec
-      // traktujemy je jak dane, nie jak cokolwiek do wypisania.
+      // The return type and body are used only to filter out triggers and for
+      // the call graph. The body never goes into the report — it is content
+      // from the database, so we treat it as data, not as anything to print.
       returns: row.returns === null || row.returns === undefined ? null : String(row.returns),
       body: row.body === null || row.body === undefined ? null : String(row.body),
       owner,
@@ -257,14 +257,14 @@ function asArray(v) {
 }
 
 /**
- * proacl to lista wpisow `odbiorca=uprawnienia/nadajacy`.
- * Pusty odbiorca oznacza role `public`. Znak X to EXECUTE, gwiazdka po nim
- * to WITH GRANT OPTION.
+ * proacl is a list of entries `grantee=privileges/grantor`.
+ * An empty grantee means role `public`. The letter X is EXECUTE; a star
+ * after it is WITH GRANT OPTION.
  */
 function parseAclList(items, owner, isDefault) {
   const acl = new Map();
   if (isDefault || items.length === 0) {
-    // NULL w proacl = uprawnienia domyslne: wlasciciel + EXECUTE dla `public`.
+    // NULL in proacl = default privileges: owner + EXECUTE for `public`.
     acl.set('__owner__', { execute: true, grantOption: true, grantor: owner });
     acl.set('public', { execute: true, grantOption: false, grantor: owner });
     return acl;
@@ -280,9 +280,9 @@ function parseAclList(items, owner, isDefault) {
 }
 
 /**
- * proconfig to tablica napisow "nazwa=wartosc". Dla search_path wartosc jest
- * lista schematow po przecinku, ktora Postgres zapisuje dokladnie tak, jak
- * zostala podana — z cudzyslowami wlacznie, jesli byly.
+ * proconfig is an array of strings "name=value". For search_path the value is
+ * a comma-separated list of schemas, which Postgres stores exactly as it was
+ * given — including quotes, if there were any.
  */
 function parseProconfig(items) {
   const out = new Map();
@@ -424,13 +424,13 @@ async function introspectPolicies(driver, opts = {}) {
   return policies;
 }
 
-// Litery ACL Postgresa dla relacji.
+// Postgres ACL letters for relations.
 const PRIV_LETTERS = {
   r: 'select', a: 'insert', w: 'update', d: 'delete',
   D: 'truncate', x: 'references', t: 'trigger', m: 'maintain',
 };
 
-/** @returns {Map<string, Set<string>>} rola -> zbior uprawnien */
+/** @returns {Map<string, Set<string>>} role -> set of privileges */
 function parseTableAcl(items, owner) {
   const acl = new Map();
   for (const raw of items) {
@@ -445,7 +445,7 @@ function parseTableAcl(items, owner) {
 async function introspectColumnAcls(driver, opts = {}) {
   const schemas = opts.schemas || ['public'];
   const rows = await driver.query(COLUMNS_SQL);
-  // klucz: schema.tabela  ->  Map<kolumna, Map<rola, Set<priv>>>
+  // key: schema.table  ->  Map<column, Map<role, Set<priv>>>
   const out = new Map();
   for (const row of rows) {
     const schema = String(row.schema);
@@ -457,7 +457,7 @@ async function introspectColumnAcls(driver, opts = {}) {
   return out;
 }
 
-/** Klucz linii bazowej. Rozdzielamy znakiem, ktory nie moze wystapic w nazwie. */
+/** Baseline key. We separate with a character that cannot appear in a name. */
 function defaultAclKey(schema, owner) {
   return schema + String.fromCharCode(31) + owner;
 }
@@ -475,7 +475,7 @@ async function introspectDefaultAcl(driver, opts = {}) {
   return { bySchemaOwner, serverVersion };
 }
 
-// Maska bitowa tgtype, wprost z definicji Postgresa.
+// tgtype bitmask, straight from the Postgres definition.
 const TG_ROW = 1;
 const TG_BEFORE = 2;
 const TG_INSERT = 4;
@@ -531,14 +531,14 @@ async function introspectTriggers(driver, opts = {}) {
   return triggers;
 }
 
-// ZAKRES. Wyzwalacz zdarzeniowy jest obiektem CALEJ BAZY, nie schematu — i to
-// wlasnie sprawia, ze latwo zapomniec go ograniczyc. Kazda inna kontrola pyta
-// tylko o --schema; ta bez filtra zglaszala wyzwalacze platformy Supabase
-// (pgrst_ddl_watch, issue_pg_cron_access i podobne), ktore stoja w KAZDYM
-// projekcie i nigdy nie beda w cudzych migracjach.
+// SCOPE. An event trigger is an object of the WHOLE DATABASE, not of a schema —
+// and that is exactly what makes it easy to forget to constrain. Every other
+// check asks only about --schema; this one without a filter reported Supabase
+// platform triggers (pgrst_ddl_watch, issue_pg_cron_access and similar), which
+// sit in EVERY project and will never be in someone else's migrations.
 //
-// Zakresimy po schemacie funkcji, ktora wyzwalacz wola: jesli ta funkcja nie
-// nalezy do schematu, ktory sprawdzamy, to i wyzwalacz nie jest nasz.
+// We scope by the schema of the function the trigger calls: if that function
+// does not belong to a schema we are checking, the trigger is not ours either.
 async function introspectEventTriggers(driver, opts = {}) {
   const schemas = opts.schemas || ['public'];
   const rows = await driver.query(EVENT_TRIGGERS_SQL);

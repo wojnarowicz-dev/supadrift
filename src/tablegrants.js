@@ -1,39 +1,41 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Nadania na tabelach i kolumnach
+// Grants on tables and columns
 // ---------------------------------------------------------------------------
 //
-// Trzy rzeczy odrozniaja to od nadan na funkcjach i kazda z nich, pominieta,
-// daje zgloszenia, ktorych nie ma.
+// Three things distinguish this from function grants, and each of them, if
+// skipped, produces findings that do not exist.
 //
-// 1. LINIA BAZOWA NIE JEST PUSTA. CREATE FUNCTION nadaje EXECUTE roli `public`;
-//    CREATE TABLE nie nadaje nic — ale w Supabase dziala ALTER DEFAULT
-//    PRIVILEGES, ustawione poza migracjami. Nowa tabela dostaje wiec nadania,
-//    o ktorych w katalogu migracji nie ma ani slowa. Tej linii bazowej nie da
-//    sie zgadnac z plikow: czytamy ja z pg_default_acl i od niej zaczynamy
-//    odgrywanie.
+// 1. THE BASELINE IS NOT EMPTY. CREATE FUNCTION grants EXECUTE to role
+//    `public`; CREATE TABLE grants nothing — but on Supabase ALTER DEFAULT
+//    PRIVILEGES is in effect, set outside migrations. A new table therefore
+//    receives grants that the migrations directory does not mention at all.
+//    This baseline cannot be guessed from the files: we read it from
+//    pg_default_acl and start the replay from it.
 //
-//    (W sprawdzanym projekcie linia bazowa dla tabel tworzonych przez `postgres`
-//    w schemacie public to anon=Dxtm, authenticated=Dxtm, service_role=Dxtm —
-//    czyli TRUNCATE/REFERENCES/TRIGGER/MAINTAIN, bez SELECT i bez zapisu.
-//    Ktos zawezil stockowe ustawienie Supabase i to widac dopiero tutaj.)
+//    (In the project this tool was built for, the baseline for tables created
+//    by `postgres` in the public schema is anon=Dxtm, authenticated=Dxtm,
+//    service_role=Dxtm — that is TRUNCATE/REFERENCES/TRIGGER/MAINTAIN, with
+//    no SELECT and no write. Someone narrowed the stock Supabase setting,
+//    and that only becomes visible here.)
 //
-// 2. NADANIA KOLUMNOWE sa w pg_attribute.attacl, nie w pg_class.relacl.
-//    `grant select (a, b) on table t to anon` zostawia relacl BEZ anon.
+// 2. COLUMN GRANTS are in pg_attribute.attacl, not in pg_class.relacl.
+//    `grant select (a, b) on table t to anon` leaves relacl WITHOUT anon.
 //
-// 3. REVOKE NA POZIOMIE TABELI ZDEJMUJE TAKZE NADANIA KOLUMNOWE. Tak mowi
-//    dokumentacja Postgresa i tak to odgrywamy — inaczej `revoke all ... from
-//    anon` w jednej migracji i `grant select (kolumny) ... to anon` w nastepnej
-//    daloby wynik zalezny od kolejnosci w zly sposob.
+// 3. A TABLE-LEVEL REVOKE ALSO REMOVES COLUMN GRANTS. That is what the
+//    Postgres documentation says, and that is how we replay it — otherwise
+//    `revoke all ... from anon` in one migration and `grant select (columns)
+//    ... to anon` in the next would produce a result that depends on order
+//    in the wrong way.
 
 const { defaultAclKey } = require('./introspect');
 
 const ALL_PRIVS_BASE = ['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger'];
 
 function allPrivsFor(serverVersion) {
-  // MAINTAIN doszedl w Postgresie 17. Na starszym serwerze ALL go nie obejmuje
-  // i doliczanie go tworzyloby rozjazd przy kazdym `grant all`.
+  // MAINTAIN arrived in Postgres 17. On an older server ALL does not include
+  // it, and counting it would create drift on every `grant all`.
   return serverVersion >= 170000
     ? ALL_PRIVS_BASE.concat(['maintain'])
     : ALL_PRIVS_BASE.slice();
@@ -46,12 +48,12 @@ function cloneAcl(acl) {
 }
 
 /**
- * Odgrywa operacje z migracji na linii bazowej z bazy.
+ * Replays operations from the migrations onto the baseline from the database.
  * @returns {{table: Map<string,Set<string>>, columns: Map<string, Map<string,Set<string>>>}}
  */
 function replay(ops, baseline, serverVersion) {
   const table = cloneAcl(baseline || new Map());
-  const columns = new Map(); // kolumna -> Map<rola, Set<priv>>
+  const columns = new Map(); // column -> Map<role, Set<priv>>
   const ALL = allPrivsFor(serverVersion);
 
   for (const op of ops || []) {
@@ -73,7 +75,7 @@ function replay(ops, baseline, serverVersion) {
       } else {
         if (op.all) {
           table.delete(role);
-          // REVOKE na tabeli zdejmuje takze nadania kolumnowe.
+          // A table-level REVOKE also removes column grants.
           for (const perCol of columns.values()) perCol.delete(role);
         } else {
           const cur = table.get(role);
@@ -113,9 +115,9 @@ function sameSet(a, b) {
 }
 
 /**
- * @param {Map} expectedTables obraz tabel z migracji (z lista operacji `ops`)
- * @param {Map} actualTables   tabele z bazy (z `acl` i `owner`)
- * @param {Map} actualColumns  nadania kolumnowe z bazy
+ * @param {Map} expectedTables table image from the migrations (with the `ops` list)
+ * @param {Map} actualTables   tables from the database (with `acl` and `owner`)
+ * @param {Map} actualColumns  column grants from the database
  * @param {{bySchemaOwner:Map, serverVersion:number}} defaults
  */
 function compareTableGrants(expectedTables, actualTables, actualColumns, defaults, opts = {}) {
@@ -125,7 +127,7 @@ function compareTableGrants(expectedTables, actualTables, actualColumns, default
   for (const key of [...expectedTables.keys()].sort()) {
     const e = expectedTables.get(key);
     const a = actualTables.get(key);
-    if (!a) continue; // brak tabeli w bazie zglasza osobna kontrola
+    if (!a) continue; // a missing table in the database is reported by a separate check
 
     const baseline = defaults.bySchemaOwner.get(defaultAclKey(e.schema, a.owner))
       || defaults.bySchemaOwner.get(defaultAclKey(String(), a.owner))

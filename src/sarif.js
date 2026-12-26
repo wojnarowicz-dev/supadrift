@@ -1,26 +1,26 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Wyjscie SARIF 2.1.0
+// SARIF 2.1.0 output
 // ---------------------------------------------------------------------------
 //
-// PO CO. Raport w terminalu trzeba pamietac uruchomic. Adnotacja przy linii
-// w pull requeście odzywa sie sama. To cala roznica.
+// WHY. A terminal report has to be remembered and run. An annotation on a
+// line in a pull request speaks up on its own. That is the whole difference.
 //
-// PODZBIOR, NIE CALY STANDARD. SARIF ma duzo wiecej pol, niz GitHub code
-// scanning czyta. Emitujemy to, co GitHub faktycznie wykorzystuje — reszta
-// tylko powiekszalaby file i dawala zludzenie, ze cos znaczy.
+// A SUBSET, NOT THE WHOLE STANDARD. SARIF has many more fields than GitHub
+// code scanning reads. We emit what GitHub actually uses — the rest would
+// only enlarge the file and give the illusion that it means something.
 //
-// SCIEZKI. `artifactLocation.uri` MUSI byc relativeUri wobec korzenia repozytorium
-// i pisany ukosnikami w przod, inaczej GitHub nie dopasuje go do pliku i alert
-// powstanie bez kotwicy. Stad --sarif-base.
+// PATHS. `artifactLocation.uri` MUST be a relativeUri against the repository
+// root and written with forward slashes, otherwise GitHub will not match it
+// to a file and the alert will appear without an anchor. Hence --sarif-base.
 //
-// KOTWICA DLA OBIEKTOW, KTORYCH NIE MA W MIGRACJACH. Zgloszenie "jest w bazie,
-// nie ma w migracji" z definicji nie ma pliku zrodlowego. GitHub nie pokaze
-// alertu bez lokalizacji, wiec kotwiczymy takie zgloszenia na NAJNOWSZEJ
-// migracji, w pierwszym wierszu, i mowimy o tym wprost w tresci komunikatu.
-// Kotwica jest wskazaniem miejsca w zestawie migracji, a nie twierdzeniem,
-// ze blad siedzi w tamtym pliku.
+// ANCHOR FOR OBJECTS THAT ARE NOT IN THE MIGRATIONS. A finding "in the
+// database, missing from migrations" by definition has no source file.
+// GitHub will not show an alert without a location, so we anchor such
+// findings on the NEWEST migration, on the first line, and we say so
+// plainly in the message. The anchor points at a place in the migration
+// set; it does not claim that the bug sits in that file.
 
 const path = require('path');
 const crypto = require('crypto');
@@ -29,7 +29,7 @@ const { total } = require('./compare');
 
 const SCHEMA = 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json';
 
-// Wszystko jest `note`. Uzasadnienie w README, sekcja "W CI".
+// Everything is `note`. The rationale is in the README, the "In CI" section.
 const POZIOM = 'note';
 
 function plural(n, jeden, kilka, wiele) {
@@ -39,7 +39,7 @@ function plural(n, jeden, kilka, wiele) {
   return n + ' ' + (t >= 2 && t <= 4 && !(h >= 12 && h <= 14) ? kilka : wiele);
 }
 
-/** Ostatnie miejsce w migracjach, ktore ruszalo ten obiekt. */
+/** The last place in the migrations that touched this object. */
 function fromTouched(touched) {
   if (!touched || !touched.length) return null;
   const t = touched[touched.length - 1];
@@ -47,8 +47,8 @@ function fromTouched(touched) {
 }
 
 /**
- * Zbiera wszystkie zgloszenia do jednej plaskiej listy.
- * `file` moze byc null — wtedy kotwica trafia na najnowsza migracje.
+ * Collects every finding into one flat list.
+ * `file` may be null — then the anchor lands on the newest migration.
  */
 function collectFindings(ctx) {
   const w = [];
@@ -64,7 +64,7 @@ function collectFindings(ctx) {
     w.push({ ruleId, key, message: msg, file: loc ? loc.file : null, line: loc ? loc.line : 1 });
   };
 
-  // --- funkcje ---------------------------------------------------------------
+  // --- functions -------------------------------------------------------------
   for (const d of ctx.result.different) {
     const loc = fromTouched(d.touched) || (d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null);
     for (const r of d.roles) {
@@ -107,7 +107,7 @@ function collectFindings(ctx) {
       f.declaredIn ? { file: f.declaredIn, line: f.declaredLine || 1 } : null);
   }
 
-  // --- tabele ----------------------------------------------------------------
+  // --- tables ----------------------------------------------------------------
   if (ctx.tableResult) {
     for (const d of ctx.tableResult.different) {
       const loc = fromTouched(d.touched) || (d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null);
@@ -151,7 +151,7 @@ function collectFindings(ctx) {
       f.declaredIn ? { file: f.declaredIn, line: f.declaredLine || 1 } : null);
   }
 
-  // --- polityki --------------------------------------------------------------
+  // --- policies --------------------------------------------------------------
   if (ctx.policyResult) {
     for (const d of ctx.policyResult.different) {
       const loc = d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null;
@@ -175,7 +175,7 @@ function collectFindings(ctx) {
     }
   }
 
-  // --- wyzwalacze ------------------------------------------------------------
+  // --- triggers --------------------------------------------------------------
   for (const res of [ctx.triggerResult, ctx.eventTriggerResult]) {
     if (!res) continue;
     for (const d of res.different) {
@@ -202,8 +202,8 @@ function collectFindings(ctx) {
 }
 
 function fingerprintOf(ruleId, key) {
-  // Rozdzielamy znakiem, ktory nie moze wystapic ani w id reguly, ani w kluczu
-  // obiektu — inaczej dwa rozne zgloszenia moglyby dac ten sam fingerprintOf.
+  // We separate with a character that cannot appear in a rule id or in an
+  // object key — otherwise two different findings could produce the same fingerprintOf.
   return crypto.createHash('sha256')
     .update(ruleId + String.fromCharCode(31) + key)
     .digest('hex')
@@ -211,7 +211,7 @@ function fingerprintOf(ruleId, key) {
 }
 
 /**
- * @param {object} ctx kontekst raportu
+ * @param {object} ctx report context
  * @param {{baseDir:string, migrationsDir:string, version:string}} opts
  * @returns {{doc:object, warnings:string[], findingCount:number}}
  */
@@ -221,7 +221,7 @@ function buildSarif(ctx, opts) {
   const found = collectFindings(ctx);
   const warnings = [];
 
-  // Kotwica fallbackFile: najnowsza migracja, wiersz 1.
+  // fallbackFile anchor: newest migration, line 1.
   const migrationFiles = ctx.expectedInfo.files || [];
   const fallbackFile = migrationFiles.length ? migrationFiles[migrationFiles.length - 1] : null;
 

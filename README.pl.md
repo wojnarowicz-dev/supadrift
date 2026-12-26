@@ -607,7 +607,7 @@ ostrzeżeniami:
 Tokenizer zbiera uszkodzenia do osobnego kanału (`tokenize(sql, issues)`),
 a `buildExpected()` zamienia je na wyjątek — raport nie powstaje w ogóle.
 
-Każdy z tych scenariuszy ma w `test/odpornosc.test.js` **parę**: uruchomienie
+Każdy z tych scenariuszy ma w `test/resilience.test.js` **parę**: uruchomienie
 uszkodzone i zdrowe na tym samym kształcie wejścia. Bez drugiej połowy pierwsza
 nic by nie dowodziła — przechodziłaby także wtedy, gdyby narzędzie padało
 zawsze i wszędzie.
@@ -740,10 +740,10 @@ Poprawka ma dwie połowy i druga jest ważniejsza:
 1. Normalizacja końców linii przy odczycie.
 2. **Pusty zbiór jest błędem.** Każda kontrola operująca na zbiorze przechodzi
    przez jeden helper, który odmawia przy liczbie zero, a liczba stoi w wyniku —
-   `opcje zgodne z --help (26)`, `odnosniki wzgledne (3)`. Zero widać gołym
+   `options match --help (26)`, `relative links (3)`. Zero widać gołym
    okiem, zamiast chować się za `OK`.
 
-Z celowo usuniętą normalizacją bramka wypisuje teraz `sprawdzono ZERO elementow`
+Z celowo usuniętą normalizacją bramka wypisuje teraz `checked ZERO items`
 i kończy kodem 1. Błąd nie potrafi już udać sukcesu.
 
 Kontrola, która potrafi po cichu nic nie znaleźć, musi paść, a nie przejść. To ta

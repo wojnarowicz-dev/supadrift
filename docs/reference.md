@@ -615,7 +615,7 @@ it tells you it checked when it checked nothing. The following are therefore
 The tokenizer collects damage into a separate channel (`tokenize(sql, issues)`)
 and `buildExpected()` turns it into an exception — the report is never produced.
 
-Each of these scenarios has a **pair** in `test/odpornosc.test.js`: one run with
+Each of these scenarios has a **pair** in `test/resilience.test.js`: one run with
 broken input and one with healthy input of the same shape. Without the second
 half the first would prove nothing — it would also pass if the tool failed
 always and everywhere.
@@ -749,11 +749,11 @@ The fix has two halves, and the second matters more than the first:
 1. Normalise line endings on read.
 2. **An empty set is a failure.** Every check that operates on a collection goes
    through one helper that refuses a count of zero, and the count is printed in
-   the result — `opcje zgodne z --help (26)`, `odnosniki wzgledne (3)`. A zero is
+   the result — `options match --help (26)`, `relative links (3)`. A zero is
    visible to the eye instead of hiding behind an `OK`.
 
 With the normalisation deliberately removed again, the gate now reports
-`sprawdzono ZERO elementow` and exits 1. The bug can no longer pass as a pass.
+`checked ZERO items` and exits 1. The bug can no longer pass as a pass.
 
 A check that can silently find nothing must fail, not succeed. It is the same
 rule as "fail loudly or pass, never quietly return zero" — and it turns out to be
@@ -768,11 +768,11 @@ stayed Polish; only names changed. Mechanical, low-risk, done file by file with
 
 It still went wrong twice, and both failures had the same shape as the one above.
 
-**The rename reached into the display strings.** `liczba` → `count` turned
-`'deklarowana liczba testow'` into `'deklarowana count testow'`. `padlo` →
-`failed` turned `'przeszlo 156, padlo 0'` into `'przeszlo 156, failed 0'`. The
-report was now half-Polish, half-English, in exactly the places a user reads
-first.
+**The rename reached into the display strings.** Replacing the Polish identifier
+`liczba` with `count` rewrote a declared-test-count label into mixed language.
+Replacing `padlo` with `failed` mixed a Polish pass/fail summary so it read half
+in each language. The labels were Polish at the time; after the rename the
+report was half-Polish, half-English, in exactly the places a user reads first.
 
 The test suite never noticed. It could not: no test asserts on those particular
 sentences, and nothing about the program's *behaviour* had changed. The README
@@ -782,7 +782,7 @@ documentation claims.
 
 **The rename itself sometimes did nothing at all.** Run through a shell, the
 substitution lost the word boundaries in its pattern. One invocation reported
-`78 podmian`; another, structurally identical, replaced zero. And `npm test`
+78 substitutions; another, structurally identical, replaced zero. And `npm test`
 passed in both cases — because in the failing case nothing had changed, and a
 suite that was green before a no-op is green after it too.
 

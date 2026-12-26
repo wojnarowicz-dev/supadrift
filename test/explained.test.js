@@ -1,22 +1,24 @@
 'use strict';
 
-// Co zdjely przelaczniki --allow-*, i czy to widac w podsumowaniu.
+// What the --allow-* switches set aside, and whether that shows up in the summary.
 //
-// DLACZEGO OSOBNY PLIK. Trzy kontrole maja liste wyjatkow i kazda ma ja po
-// swojemu: --allow-owner-only (funkcje zamkniete swiadomie), --allow-no-policy
-// (tabele z RLS bez polityk), --allow-search-path (SECURITY DEFINER z takim
-// search_path, jaki ma byc). Wszystkie trzy filtrowaly swoje pozycje przez
-// `continue` i NIE liczyly ich. Zdjeta pozycja przestawala istniec.
+// WHY A SEPARATE FILE. Three checks have an exception list and each keeps it
+// in its own way: --allow-owner-only (functions closed on purpose),
+// --allow-no-policy (tables with RLS and no policies), --allow-search-path
+// (SECURITY DEFINER with the search_path it should have). All three filtered
+// their entries with `continue` and did NOT count them. A set-aside entry
+// stopped existing.
 //
-// To jest dokladnie ta roznica, dla ktorej pole `summary` powstalo: "nie ma
-// takich przypadkow" i "sa, ktos je obejrzal i odlozyl" musza byc rozne
-// liczby. Czwarty przelacznik, --allow-manual, robil to dobrze od poczatku —
-// przenosi wyzwalacze na liste `manual`, ktora widac — wiec trzy pozostale
-// milczaly obok jednego, ktory mowil, i nikt tego nie porownal.
+// This is exactly the difference the `summary` field was created for:
+// "there are no such cases" and "there are, someone reviewed them and set
+// them aside" must be different numbers. A fourth switch, --allow-manual,
+// did this correctly from the start — it moves triggers onto a `manual`
+// list that is visible — so the other three stayed silent next to one that
+// spoke, and nobody compared them.
 //
-// KRYTERIUM: dla kazdej z trzech kontroli ta sama rzecz, raz bez wyjatku i raz
-// z wyjatkiem, musi dac zgloszenie mniej i odlozona pozycje wiecej. Suma jest
-// stala — nic nie znika.
+// CRITERION: for each of the three checks, the same thing once without an
+// exception and once with one must produce one fewer finding and one more
+// set-aside entry. The sum stays constant — nothing disappears.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -51,11 +53,11 @@ const tabRow = (name, over) => Object.assign({
   schema: 'public', name, rls: true, force_rls: false, kind: 'r', owner: 'postgres',
 }, over);
 
-// Jedno zdanie o kazdej kontroli: to samo wejscie, raz bez listy wyjatkow
-// i raz z nia.
-const para = async (bez, z) => ({ bez: await bez(), z: await z() });
+// One sentence about each check: the same input, once without the exception
+// list and once with it.
+const para = async (without, withAllow) => ({ without: await without(), withAllow: await withAllow() });
 
-test('--allow-owner-only: zdjeta funkcja jest policzona, nie zgubiona', async () => {
+test('--allow-owner-only: a set-aside function is counted, not lost', async () => {
   const sql = [
     'create function public.tylko_cron() returns void language plpgsql as $$ begin end; $$;',
     'revoke all on function public.tylko_cron() from public, anon, authenticated;',
@@ -67,18 +69,18 @@ test('--allow-owner-only: zdjeta funkcja jest policzona, nie zgubiona', async ()
     const a = await introspect(drv(rows), { schemas: ['public'] });
     return checkOwnerOnly(e.functions, a.functions, { allow });
   };
-  const { bez, z } = await para(() => run([]), () => run(['tylko_cron']));
+  const { without, withAllow } = await para(() => run([]), () => run(['tylko_cron']));
 
-  assert.equal(bez.length, 1, 'bez wyjatku: jedno zgloszenie');
-  assert.deepEqual(bez.setAside, [], 'bez wyjatku nic nie odlozono');
+  assert.equal(without.length, 1, 'without an exception: one finding');
+  assert.deepEqual(without.setAside, [], 'without an exception nothing was set aside');
 
-  assert.equal(z.length, 0, 'z wyjatkiem: zero zgloszen');
-  assert.equal(z.setAside.length, 1, 'z wyjatkiem: jedna pozycja odlozona');
-  assert.equal(z.setAside[0].key, bez[0].key, 'odlozono dokladnie to zgloszenie');
-  assert.equal(z.length + z.setAside.length, bez.length, 'suma sie zgadza — nic nie znika');
+  assert.equal(withAllow.length, 0, 'with an exception: zero findings');
+  assert.equal(withAllow.setAside.length, 1, 'with an exception: one set-aside entry');
+  assert.equal(withAllow.setAside[0].key, without[0].key, 'exactly that finding was set aside');
+  assert.equal(withAllow.length + withAllow.setAside.length, without.length, 'the sum matches — nothing disappears');
 });
 
-test('--allow-no-policy: zdjeta tabela jest policzona, nie zgubiona', async () => {
+test('--allow-no-policy: a set-aside table is counted, not lost', async () => {
   const files = {
     '001.sql': 'create table public.rate_limits (id uuid);\n'
       + 'alter table public.rate_limits enable row level security;',
@@ -89,16 +91,16 @@ test('--allow-no-policy: zdjeta tabela jest policzona, nie zgubiona', async () =
     const ap = await introspectPolicies(drv([]), { schemas: ['public'] });
     return checkRlsWithoutPolicy(e.tables, at, e.policies, ap, { allow });
   };
-  const { bez, z } = await para(() => run([]), () => run(['rate_limits']));
+  const { without, withAllow } = await para(() => run([]), () => run(['rate_limits']));
 
-  assert.equal(bez.length, 1);
-  assert.deepEqual(bez.setAside, []);
-  assert.equal(z.length, 0);
-  assert.equal(z.setAside.length, 1);
-  assert.equal(z.setAside[0].key, bez[0].key);
+  assert.equal(without.length, 1);
+  assert.deepEqual(without.setAside, []);
+  assert.equal(withAllow.length, 0);
+  assert.equal(withAllow.setAside.length, 1);
+  assert.equal(withAllow.setAside[0].key, without[0].key);
 });
 
-test('--allow-search-path: zdjeta funkcja jest policzona, nie zgubiona', async () => {
+test('--allow-search-path: a set-aside function is counted, not lost', async () => {
   const sql = 'create function public.g() returns void\n'
     + 'language plpgsql\nsecurity definer\n'
     + 'as $$ begin end; $$;\n'
@@ -114,32 +116,32 @@ test('--allow-search-path: zdjeta funkcja jest policzona, nie zgubiona', async (
     const a = await introspect(drv(rows), { schemas: ['public'] });
     return checkSecurityDefiner(e.functions, a.functions, { allow });
   };
-  const { bez, z } = await para(() => run([]), () => run(['g']));
+  const { without, withAllow } = await para(() => run([]), () => run(['g']));
 
-  assert.equal(bez.length, 1);
-  assert.deepEqual(bez.setAside, []);
-  assert.equal(z.length, 0);
-  assert.equal(z.setAside.length, 1);
-  assert.equal(z.setAside[0].key, bez[0].key);
+  assert.equal(without.length, 1);
+  assert.deepEqual(without.setAside, []);
+  assert.equal(withAllow.length, 0);
+  assert.equal(withAllow.setAside.length, 1);
+  assert.equal(withAllow.setAside[0].key, without[0].key);
 });
 
-// TABLICA MA ZOSTAC TABLICA. Pozycje odlozone wisza na niej jako wlasciwosc
-// NIEPRZELICZALNA, i to nie jest ozdoba: przez te trzy tablice przechodzi
-// JSON.stringify w --json i assert.deepEqual w czterech plikach testow. Gdyby
-// wlasciwosc byla przeliczalna, ksztalt wyjscia JSON zmienilby sie kazdemu,
-// kto je czyta maszynowo, a to jest cena, ktorej ta poprawka nie warta.
-test('odlozone pozycje nie zmieniaja ksztaltu tablicy ani JSON-a', async () => {
+// THE ARRAY MUST STAY AN ARRAY. Set-aside entries hang off it as a
+// NON-ENUMERABLE property, and that is not decoration: JSON.stringify in
+// --json and assert.deepEqual in four test files walk these three arrays.
+// If the property were enumerable, the JSON output shape would change for
+// everyone who reads it by machine, and that is a price this fix is not worth.
+test('set-aside entries do not change the array shape or the JSON', async () => {
   const sql = [
     'create function public.tylko_cron() returns void language plpgsql as $$ begin end; $$;',
     'revoke all on function public.tylko_cron() from public, anon, authenticated;',
   ].join('\n');
   const e = expectedFrom({ '001.sql': sql });
   const a = await introspect(drv([fnRow({ name: 'tylko_cron' })]), { schemas: ['public'] });
-  const z = checkOwnerOnly(e.functions, a.functions, { allow: ['tylko_cron'] });
+  const withAllow = checkOwnerOnly(e.functions, a.functions, { allow: ['tylko_cron'] });
 
-  assert.ok(Array.isArray(z));
-  assert.equal(JSON.stringify(z), '[]', 'JSON widzi pusta tablice');
-  assert.deepEqual(z, [], 'deepEqual wobec [] nadal przechodzi');
-  assert.equal(Object.keys(z).length, 0, 'zadnego przeliczalnego klucza');
-  assert.equal(z.setAside.length, 1, 'a policzone jest mimo to');
+  assert.ok(Array.isArray(withAllow));
+  assert.equal(JSON.stringify(withAllow), '[]', 'JSON sees an empty array');
+  assert.deepEqual(withAllow, [], 'deepEqual against [] still passes');
+  assert.equal(Object.keys(withAllow).length, 0, 'no enumerable key');
+  assert.equal(withAllow.setAside.length, 1, 'and it is still counted');
 });

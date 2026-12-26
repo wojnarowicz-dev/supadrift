@@ -1,9 +1,9 @@
 'use strict';
 
-// Kontrola zamiaru. Najwazniejszy test w tym pliku to pierwszy: dzien wdrozenia
-// migracji 20260901130000, kiedy baza byla z plikami zgodna CO DO ZNAKU i oba
-// byly w bledzie. Rozjazd wynosi tam zero — i wlasnie dlatego ta kontrola musi
-// istniec osobno.
+// Intent check. The most important test in this file is the first one: the
+// deploy day of migration 20260901130000, when the database matched the files
+// CHARACTER FOR CHARACTER and both were wrong. Drift is zero there — and that
+// is exactly why this check has to exist separately.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -48,7 +48,7 @@ const fn = (over) => Object.assign({
   acl: ['postgres=X/postgres'], acl_is_default: false,
 }, over);
 
-// --- dzien wdrozenia ---------------------------------------------------------
+// --- deploy day -------------------------------------------------------------
 
 const TAKE = [
   'create function public.take_rate_slot(p_user uuid, p_action text)',
@@ -63,7 +63,7 @@ const RELEASE_BUGGED = [
   'revoke all on function public.release_rate_slot(uuid, text) from public, anon, authenticated;',
 ].join('\n');
 
-test('dzien wdrozenia: rozjazd zero, a funkcja mimo to martwa', async () => {
+test('deploy day: drift is zero, and the function is still dead', async () => {
   const { drift, intent } = await analyze(
     {
       '20260829130000_rate_limits.sql': TAKE,
@@ -72,24 +72,24 @@ test('dzien wdrozenia: rozjazd zero, a funkcja mimo to martwa', async () => {
     [
       fn({ name: 'take_rate_slot', argtypes: ['uuid', 'text'], returns: 'boolean',
         acl: ['postgres=X/postgres', 'service_role=X/postgres'] }),
-      // Baza dokladnie taka, jak kazala migracja: po revoke nie ma nikogo.
+      // Database exactly as the migration ordered: after revoke nobody remains.
       fn({ name: 'release_rate_slot', argtypes: ['uuid', 'text'],
         acl: ['postgres=X/postgres'] }),
     ]
   );
 
-  assert.equal(total(drift), 0, 'porownanie plikow z baza NIE ma tu nic do powiedzenia');
+  assert.equal(total(drift), 0, 'comparing files with the database has NOTHING to say here');
 
-  assert.equal(intent.length, 1, 'a funkcja jest martwa i ktos musi to powiedziec');
+  assert.equal(intent.length, 1, 'and the function is dead and someone has to say so');
   assert.equal(intent[0].text, 'public.release_rate_slot(uuid, text)');
-  assert.equal(intent[0].where, 'w obu', 'martwa i w plikach, i w bazie');
+  assert.equal(intent[0].where, 'w obu', 'dead in both the files and the database');
   assert.equal(intent[0].inMigrations, true);
   assert.equal(intent[0].inDb, true);
   assert.equal(intent[0].excusedByDefinerCaller, false);
-  assert.deepEqual(intent[0].callers, [], 'wolajacy jest poza baza, nie w SQL');
+  assert.deepEqual(intent[0].callers, [], 'the caller is outside the database, not in SQL');
 });
 
-test('wskazuje revoke bez pary z dokladnoscia do pliku i wiersza', async () => {
+test('points at the unpaired revoke down to the file and line', async () => {
   const { intent } = await analyze(
     { '20260901130000_rate_limit_release.sql': RELEASE_BUGGED },
     [fn({ name: 'release_rate_slot', argtypes: ['uuid', 'text'], acl: ['postgres=X/postgres'] })]
@@ -100,7 +100,7 @@ test('wskazuje revoke bez pary z dokladnoscia do pliku i wiersza', async () => {
   assert.deepEqual(rev.roles, ['public', 'anon', 'authenticated']);
 });
 
-test('podpowiada brakujaca role z sasiadki w tym samym pliku migracji', async () => {
+test('suggests the missing role from a sibling in the same migration file', async () => {
   const both = [
     'create function public.a() returns void as $$ begin end; $$;',
     'revoke all on function public.a() from public;',
@@ -119,9 +119,9 @@ test('podpowiada brakujaca role z sasiadki w tym samym pliku migracji', async ()
   assert.match(intent[0].suggestion.why, /tego samego pliku/);
 });
 
-// --- czego NIE zglaszamy -----------------------------------------------------
+// --- what we do NOT report --------------------------------------------------
 
-test('funkcja wyzwalacza bez nadan to stan normalny, nie zgloszenie', async () => {
+test('a trigger function without grants is a normal state, not a finding', async () => {
   const sql = [
     'create function public.set_updated_at() returns trigger language plpgsql as $$',
     'begin new.updated_at = now(); return new; end; $$;',
@@ -131,18 +131,18 @@ test('funkcja wyzwalacza bez nadan to stan normalny, nie zgloszenie', async () =
     { '001.sql': sql },
     [fn({ name: 'set_updated_at', returns: 'trigger', acl: ['postgres=X/postgres'] })]
   );
-  assert.deepEqual(intent, [], 'EXECUTE do funkcji wyzwalacza Postgres sprawdza przy CREATE TRIGGER');
+  assert.deepEqual(intent, [], 'Postgres checks EXECUTE on a trigger function at CREATE TRIGGER');
 });
 
-test('funkcja zdarzeniowa tez nie', async () => {
+test('an event-trigger function is not reported either', async () => {
   const { intent } = await analyze(
-    { '000_nic.sql': '-- katalog bez deklaracji, ale nie pusty' },
+    { '000_nic.sql': '-- directory with no declarations, but not empty' },
     [fn({ name: 'rls_auto_enable', returns: 'event_trigger', acl: ['postgres=X/postgres'] })]
   );
   assert.deepEqual(intent, []);
 });
 
-test('funkcja wolana z SECURITY DEFINER jest zglaszana slabiej i z powodem', async () => {
+test('a function called from SECURITY DEFINER is reported more weakly and with a reason', async () => {
   const sql = [
     'create function public.helper() returns void language plpgsql as $$ begin end; $$;',
     'revoke all on function public.helper() from public, anon, authenticated;',
@@ -163,7 +163,7 @@ test('funkcja wolana z SECURITY DEFINER jest zglaszana slabiej i z powodem', asy
   assert.deepEqual(intent[0].callers, ['public.entry()']);
 });
 
-test('funkcja, ktorej public nadal moze wolac, nie jest martwa', async () => {
+test('a function that public can still call is not dead', async () => {
   const { intent } = await analyze(
     { '001.sql': 'create function public.otwarta() returns void as $$ begin end; $$;' },
     [fn({ name: 'otwarta', acl: [], acl_is_default: true })]
@@ -171,34 +171,34 @@ test('funkcja, ktorej public nadal moze wolac, nie jest martwa', async () => {
   assert.deepEqual(intent, []);
 });
 
-test('lista wyjatkow wycisza swiadomie zamkniete funkcje', async () => {
+test('the exception list silences functions that were closed on purpose', async () => {
   const sql = [
     'create function public.tylko_cron() returns void language plpgsql as $$ begin end; $$;',
     'revoke all on function public.tylko_cron() from public, anon, authenticated;',
   ].join('\n');
   const rows = [fn({ name: 'tylko_cron', acl: ['postgres=X/postgres'] })];
 
-  const bez = await analyze({ '001.sql': sql }, rows);
-  assert.equal(bez.intent.length, 1);
+  const without = await analyze({ '001.sql': sql }, rows);
+  assert.equal(without.intent.length, 1);
 
-  for (const wpis of ['tylko_cron', 'public.tylko_cron', 'public.tylko_cron()']) {
-    const z = await analyze({ '001.sql': sql }, rows, { allow: [wpis] });
-    assert.deepEqual(z.intent, [], 'wyjatek podany jako ' + wpis);
+  for (const entry of ['tylko_cron', 'public.tylko_cron', 'public.tylko_cron()']) {
+    const withAllow = await analyze({ '001.sql': sql }, rows, { allow: [entry] });
+    assert.deepEqual(withAllow.intent, [], 'exception given as ' + entry);
   }
 });
 
-test('martwa tylko w migracjach albo tylko w bazie jest rozroznialna', async () => {
+test('dead only in migrations or only in the database is distinguishable', async () => {
   const sql = [
     'create function public.f() returns void as $$ begin end; $$;',
     'revoke all on function public.f() from public;',
   ].join('\n');
 
-  // baza ma nadanie, migracje nie
+  // the database has the grant, the migrations do not
   const a = await analyze({ '001.sql': sql },
     [fn({ acl: ['postgres=X/postgres', 'service_role=X/postgres'] })]);
   assert.equal(a.intent[0].where, 'w migracjach');
 
-  // migracje maja nadanie, baza nie
+  // the migrations have the grant, the database does not
   const b = await analyze(
     { '001.sql': sql + '\ngrant execute on function public.f() to service_role;' },
     [fn({ acl: ['postgres=X/postgres'] })]

@@ -1,18 +1,18 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Bramka "tylko odczyt"
+// Read-only gate
 // ---------------------------------------------------------------------------
 //
-// supadrift nigdy nie tworzy, nie zmienia, nie nadaje i nie usuwa. Zeby to
-// bylo wlasnoscia programu, a nie obietnica w README, kazde zapytanie
-// przechodzi przez ta funkcje, zanim trafi do sterownika. Nie ma sciezki
-// obok — oba sterowniki wolaja ja w swoim query().
+// supadrift never creates, alters, grants, or drops. For that to be a
+// property of the program rather than a promise in the README, every query
+// goes through this function before it reaches a driver. There is no path
+// around it — both drivers call it in their query().
 //
-// Sprawdzenie jest celowo tepe: dopuszczamy wylacznie pojedyncze SELECT.
-// Zadnych CTE zapisujacych, zadnych srednikow, zadnego DO. Zapytania, ktore
-// supadrift wysyla, sa napisami stalymi w tym repozytorium, wiec ta bramka
-// nie ma prawa nikomu przeszkadzac — a lapie kazda przyszla nieuwage.
+// The check is deliberately blunt: we allow only a single SELECT.
+// No writing CTEs, no extra semicolons, no DO. The queries supadrift sends
+// are constant strings in this repository, so this gate must not get in
+// anyone's way — and it catches every future slip.
 
 const FORBIDDEN = [
   'insert', 'update', 'delete', 'truncate', 'merge',
@@ -29,11 +29,11 @@ function assertReadOnly(sql, lang) {
   if (!/^\s*select\b/i.test(text)) {
     throw new Error(t(language, 'readOnlySelect'));
   }
-  // Jeden srednik na koncu jest w porzadku, wiecej niz jedna instrukcja nie.
+  // A single trailing semicolon is fine; more than one statement is not.
   if (/;\s*\S/.test(text)) {
     throw new Error(t(language, 'readOnlyOne'));
   }
-  // Slowa modyfikujace poza literalami i cudzyslowami.
+  // Mutating words outside literals and quoted identifiers.
   const stripped = text
     .replace(/'(?:[^']|'')*'/g, "''")
     .replace(/"(?:[^"]|"")*"/g, '""');

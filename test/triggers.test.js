@@ -1,12 +1,12 @@
 'use strict';
 
-// Wyzwalacze.
+// Triggers.
 //
-// Znana odpowiedz jest w pierwszym tescie: `ensure_rls` istnieje w bazie
-// i nie ma go w zadnej migracji, bo CREATE EVENT TRIGGER wymaga superusera
-// i zaklada sie go recznie. To jest ta klasa rzeczy, ktora zyje wylacznie
-// w jednym srodowisku — funkcja jest po obu stronach, uprawnienia sie zgadzaja,
-// a podpiecia nie ma nigdzie w repozytorium.
+// The known answer is in the first test: `ensure_rls` exists in the database
+// and is in no migration, because CREATE EVENT TRIGGER requires a superuser
+// and is installed by hand. That is the class of thing that lives only in
+// one environment — the function is on both sides, the privileges match,
+// and the attachment is nowhere in the repository.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -30,7 +30,7 @@ function expectedFrom(files) {
   }
 }
 
-// Maska tgtype: row=1 before=2 insert=4 delete=8 update=16 truncate=32 instead=64
+// tgtype mask: row=1 before=2 insert=4 delete=8 update=16 truncate=32 instead=64
 const TG = { row: 1, before: 2, insert: 4, delete: 8, update: 16, truncate: 32, instead: 64 };
 const mask = (...names) => names.reduce((n, x) => n | TG[x], 0);
 
@@ -43,8 +43,8 @@ const trg = (over) => Object.assign({
 
 const evt = (over) => Object.assign({
   name: 'ensure_rls', event: 'ddl_command_end', enabled: 'O',
-  // function_schema odwzorowuje kolumne, ktora zwraca EVENT_TRIGGERS_SQL —
-  // po niej idzie zakresienie do --schema.
+  // function_schema mirrors the column returned by EVENT_TRIGGERS_SQL —
+  // --schema scoping follows it.
   function_schema: 'public',
   function_name: 'public.rls_auto_enable',
   tags: ['CREATE TABLE', 'CREATE TABLE AS', 'SELECT INTO'],
@@ -61,12 +61,12 @@ async function check(files, trgRows, evtRows, allow) {
   };
 }
 
-// --- ZNANA ODPOWIEDZ ---------------------------------------------------------
+// --- KNOWN ANSWER -----------------------------------------------------------
 
-test('ensure_rls jest w bazie i nie ma go w zadnej migracji', async () => {
+test('ensure_rls is in the database and in no migration', async () => {
   const { e, ev } = await check(
-    // Migracja tworzy sama FUNKCJE. Podpiecia nie ma i nie moze byc:
-    // CREATE EVENT TRIGGER wymaga superusera.
+    // The migration creates only the FUNCTION. The attachment is missing
+    // and cannot be there: CREATE EVENT TRIGGER requires a superuser.
     {
       '20260902120000_rls_auto_enable.sql':
         'create or replace function public.rls_auto_enable() returns event_trigger\n'
@@ -76,28 +76,28 @@ test('ensure_rls jest w bazie i nie ma go w zadnej migracji', async () => {
     [], [evt()]
   );
 
-  assert.equal(e.eventTriggers.size, 0, 'zadna migracja nie zaklada wyzwalacza');
-  assert.ok(e.functions.has('public.rls_auto_enable()'), 'ale funkcja JEST w migracjach');
+  assert.equal(e.eventTriggers.size, 0, 'no migration creates the trigger');
+  assert.ok(e.functions.has('public.rls_auto_enable()'), 'but the function IS in the migrations');
 
   assert.equal(ev.onlyInDb.length, 1);
   assert.equal(ev.onlyInDb[0].text, 'event trigger ensure_rls');
   assert.equal(ev.onlyInDb[0].kind, 'zdarzeniowy');
   assert.equal(ev.onlyInDb[0].def.fn, 'public.rls_auto_enable');
-  assert.equal(total(ev), 1, 'ma podniesc kod wyjscia');
+  assert.equal(total(ev), 1, 'must raise the exit code');
 });
 
-test('allowManual przenosi go do osobnej listy, ale go nie ukrywa', async () => {
-  const NOTHING = { '000_nic.sql': '-- katalog bez deklaracji, ale nie pusty' };
+test('allowManual moves it to a separate list, but does not hide it', async () => {
+  const NOTHING = { '000_nic.sql': '-- directory with no declarations, but not empty' };
   const { ev } = await check(NOTHING, [], [evt()], ['ensure_rls']);
   assert.deepEqual(ev.onlyInDb, []);
   assert.equal(ev.manual.length, 1);
   assert.equal(ev.manual[0].text, 'event trigger ensure_rls');
-  assert.equal(total(ev), 0, 'uzgodniony krok reczny nie wywraca CI');
+  assert.equal(total(ev), 0, 'an agreed manual step does not fail CI');
 });
 
-// --- wyzwalacze tabelowe -----------------------------------------------------
+// --- table triggers ---------------------------------------------------------
 
-test('siedem ksztaltow z prawdziwych migracji odtwarza sie bez rozjazdu', async () => {
+test('seven shapes from real migrations replay without drift', async () => {
   const files = {
     '001.sql': [
       'create trigger subscriptions_set_updated_at',
@@ -115,7 +115,7 @@ test('siedem ksztaltow z prawdziwych migracji odtwarza sie bez rozjazdu', async 
     trg({ table_name: 'subscriptions', name: 'subscriptions_set_updated_at' }),
     trg({
       table_name: 'subscriptions', name: 'subscriptions_grant_review_credits',
-      tgtype: mask('row', 'insert', 'update'), // after = brak bitu before
+      tgtype: mask('row', 'insert', 'update'), // after = no before bit
       function_name: 'public.grant_review_credits', update_columns: ['status'],
     }),
     trg({
@@ -128,7 +128,7 @@ test('siedem ksztaltow z prawdziwych migracji odtwarza sie bez rozjazdu', async 
   assert.equal(total(tab), 0);
 });
 
-test('kolejnosc zdarzen nie ma znaczenia', async () => {
+test('event order does not matter', async () => {
   const { tab } = await check(
     {
       '001.sql': 'create trigger trg before update or insert on public.t\n'
@@ -139,7 +139,7 @@ test('kolejnosc zdarzen nie ma znaczenia', async () => {
   assert.equal(total(tab), 0);
 });
 
-test('inna funkcja to rozjazd', async () => {
+test('a different function is drift', async () => {
   const { tab } = await check(
     {
       '001.sql': 'create trigger trg before update on public.t\n'
@@ -153,7 +153,7 @@ test('inna funkcja to rozjazd', async () => {
   ]);
 });
 
-test('UPDATE OF zawezone do kolumn jest porownywane', async () => {
+test('UPDATE OF narrowed to columns is compared', async () => {
   const { tab } = await check(
     {
       '001.sql': 'create trigger trg after update of status on public.t\n'
@@ -165,7 +165,7 @@ test('UPDATE OF zawezone do kolumn jest porownywane', async () => {
   assert.deepEqual([d.inMigrations, d.inDb], ['status', '(wszystkie)']);
 });
 
-test('before kontra after i row kontra statement', async () => {
+test('before versus after and row versus statement', async () => {
   const { tab } = await check(
     {
       '001.sql': 'create trigger trg before update on public.t\n'
@@ -177,14 +177,14 @@ test('before kontra after i row kontra statement', async () => {
   assert.deepEqual(kinds, ['moment', 'poziom']);
 });
 
-test('brak FOR EACH znaczy STATEMENT, tak jak w Postgresie', async () => {
+test('missing FOR EACH means STATEMENT, as in Postgres', async () => {
   const e = expectedFrom({
     '001.sql': 'create trigger trg before update on public.t execute function public.f();',
   });
   assert.equal(e.triggers.get('public.t:trg').level, 'statement');
 });
 
-test('wyzwalacz w migracji, ktorego nie ma w bazie', async () => {
+test('a trigger in the migrations that is missing from the database', async () => {
   const { tab } = await check(
     {
       '001.sql': 'create trigger trg before update on public.t\n'
@@ -196,7 +196,7 @@ test('wyzwalacz w migracji, ktorego nie ma w bazie', async () => {
   assert.equal(tab.onlyInMigrations[0].text, 'public.t :: trg');
 });
 
-test('drop trigger usuwa go z obrazu', async () => {
+test('drop trigger removes it from the image', async () => {
   const e = expectedFrom({
     '001.sql': 'create trigger trg before update on public.t for each row execute function public.f();',
     '002.sql': 'drop trigger if exists trg on public.t;',
@@ -204,7 +204,7 @@ test('drop trigger usuwa go z obrazu', async () => {
   assert.equal(e.triggers.size, 0);
 });
 
-test('ALTER TABLE ... DISABLE TRIGGER zmienia stan, a nie usuwa', async () => {
+test('ALTER TABLE ... DISABLE TRIGGER changes state, and does not remove it', async () => {
   const e = expectedFrom({
     '001.sql': 'create trigger trg before update on public.t for each row execute function public.f();',
     '002.sql': 'alter table public.t disable trigger trg;',
@@ -212,7 +212,7 @@ test('ALTER TABLE ... DISABLE TRIGGER zmienia stan, a nie usuwa', async () => {
   assert.equal(e.triggers.get('public.t:trg').enabled, 'D');
 });
 
-test('wylaczony w bazie, wlaczony w migracji to rozjazd', async () => {
+test('disabled in the database, enabled in the migration is drift', async () => {
   const { tab } = await check(
     {
       '001.sql': 'create trigger trg before update on public.t\n'
@@ -224,7 +224,7 @@ test('wylaczony w bazie, wlaczony w migracji to rozjazd', async () => {
   assert.deepEqual([d.inMigrations, d.inDb], ['wlaczony', 'WYLACZONY']);
 });
 
-test('klauzula WHEN: brak po jednej stronie jest twardy, inna tresc miekka', async () => {
+test('WHEN clause: missing on one side is hard, different text is soft', async () => {
   const a = await check(
     {
       '001.sql': 'create trigger trg before update on public.t for each row\n'
@@ -246,9 +246,9 @@ test('klauzula WHEN: brak po jednej stronie jest twardy, inna tresc miekka', asy
   assert.equal(d2.soft, true);
 });
 
-// --- dekodowanie tgtype ------------------------------------------------------
+// --- decoding tgtype --------------------------------------------------------
 
-test('tgtype dekoduje sie tak, jak koduje go Postgres', () => {
+test('tgtype decodes the way Postgres encodes it', () => {
   assert.deepEqual(decodeTgType(mask('row', 'before', 'update')),
     { timing: 'before', level: 'row', events: ['update'] });
   assert.deepEqual(decodeTgType(mask('row', 'insert', 'update')),
@@ -259,9 +259,9 @@ test('tgtype dekoduje sie tak, jak koduje go Postgres', () => {
     { timing: 'after', level: 'statement', events: ['truncate'] });
 });
 
-// --- wyzwalacze zdarzeniowe --------------------------------------------------
+// --- event triggers ---------------------------------------------------------
 
-test('event trigger z migracji jest czytany razem z tagami', () => {
+test('an event trigger from migrations is read together with its tags', () => {
   const e = expectedFrom({
     '001.sql': "create event trigger ensure_rls on ddl_command_end\n"
       + "  when tag in ('CREATE TABLE', 'SELECT INTO')\n"
@@ -273,7 +273,7 @@ test('event trigger z migracji jest czytany razem z tagami', () => {
   assert.equal(t.fn, 'public.rls_auto_enable');
 });
 
-test('rozny zestaw tagow to rozjazd', async () => {
+test('a different tag set is drift', async () => {
   const { ev } = await check(
     {
       '001.sql': "create event trigger ensure_rls on ddl_command_end\n"
@@ -285,7 +285,7 @@ test('rozny zestaw tagow to rozjazd', async () => {
   assert.deepEqual([d.inMigrations, d.inDb], ['CREATE TABLE', 'CREATE TABLE, CREATE TABLE AS, SELECT INTO']);
 });
 
-test('drop i alter event trigger sa czytane', () => {
+test('drop and alter event trigger are read', () => {
   const a = expectedFrom({
     '001.sql': 'create event trigger e on ddl_command_end execute function public.f();',
     '002.sql': 'drop event trigger if exists e;',
@@ -299,12 +299,13 @@ test('drop i alter event trigger sa czytane', () => {
   assert.equal(b.eventTriggers.get('e').enabled, 'D');
 });
 
-// --- BYL BLAD: wyzwalacze zdarzeniowe nie byly zakresione --------------------
+// --- THERE WAS A BUG: event triggers were not scoped ------------------------
 //
-// Wyzwalacz zdarzeniowy jest obiektem calej bazy, wiec latwo zapomniec, ze
-// ograniczenie do --schema tez go dotyczy. Bez tego filtra kazdy projekt
-// Supabase zglaszal szesc wlasnych wyzwalaczy platformy (pgrst_ddl_watch,
-// issue_pg_cron_access i podobne) jako "jest w bazie, nie ma w migracji".
+// An event trigger is an object of the whole database, so it is easy to
+// forget that a --schema restriction applies to it too. Without that filter
+// every Supabase project reported six of the platform's own triggers
+// (pgrst_ddl_watch, issue_pg_cron_access and similar) as "in the database,
+// missing from migrations".
 
 const PLATFORM_TRIGGERS = [
   ['pgrst_ddl_watch', 'extensions.pgrst_ddl_watch'],
@@ -324,18 +325,18 @@ const OURS = {
   tags: ['CREATE TABLE'],
 };
 
-test('wyzwalacze platformy Supabase sa poza zakresem schematu public', async () => {
+test('Supabase platform triggers are outside the public schema scope', async () => {
   const ae = await introspectEventTriggers(drv(PLATFORM_TRIGGERS.concat([OURS])), { schemas: ['public'] });
   assert.deepEqual([...ae.keys()], ['rls_guard'],
-    'szesc wyzwalaczy platformy wolajacych funkcje z extensions nie ma prawa sie zglosic');
+    'six platform triggers calling functions from extensions must not be reported');
 });
 
-test('ten sam wyzwalacz JEST widziany, gdy sprawdzamy schemat jego funkcji', async () => {
+test('the same trigger IS seen when we check the schema of its function', async () => {
   const ae = await introspectEventTriggers(drv(PLATFORM_TRIGGERS), { schemas: ['extensions'] });
-  assert.equal(ae.size, 6, 'filtr ma zakresic, a nie ukrywac na stale');
+  assert.equal(ae.size, 6, 'the filter must scope, not hide permanently');
 });
 
-test('zakres wyzwalaczy zdarzeniowych idzie za schematem funkcji, nie za nazwa', async () => {
+test('event-trigger scope follows the function schema, not the name', async () => {
   const ae = await introspectEventTriggers(drv([OURS]), { schemas: ['inny_schemat'] });
   assert.equal(ae.size, 0);
 });
