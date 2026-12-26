@@ -80,7 +80,7 @@ function findConnectionString(opts = {}) {
   const envFile = opts.envFile || path.join(cwd, '.env');
 
   for (const k of ENV_KEYS) {
-    if (process.env[k]) return { url: process.env[k], source: 'zmienna srodowiskowa ' + k };
+    if (process.env[k]) return { url: process.env[k], source: 'environment variable ' + k };
   }
   const dot = loadDotenv(envFile);
   for (const k of ENV_KEYS) {
