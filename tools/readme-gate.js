@@ -2,25 +2,25 @@
 'use strict';
 
 // ---------------------------------------------------------------------------
-// Bramka: czy README mowi prawde
+// Gate: does the README tell the truth
 // ---------------------------------------------------------------------------
 //
-// ZASADA. Nie porownujemy tekstu z tekstem. Kazde polecenie z bloku kodu jest
-// URUCHAMIANE, kazda count porownywana z wynikiem, kazdy odnosnik wzgledny
-// sprawdzany na dysku, a przyklad zgloszenia odtwarzany przez prawdziwy kod
-// i zestawiany z tym, co narzedzie faktycznie wypisuje.
+// RULE. We do not compare text with text. Every command from a code block is
+// RUN, every count is compared with the result, every relative link is
+// checked on disk, and the finding example is reproduced by the real code
+// and matched against what the tool actually prints.
 //
-// Dokumentacja starzeje sie po cichu. Liczba testow, lista opcji, ksztalt
-// raportu — kazde z nich rozjezdza sie z kodem bez jednego bledu kompilacji
-// i bez jednego czerwonego testu. Ta bramka jest dokladnie tym, czym supadrift
-// jest dla migracji: porownaniem opisu z rzeczywistoscia.
+// Documentation ages silently. The test count, the option list, the shape
+// of the report — each of them drifts from the code without a single compile
+// error and without a single red test. This gate is exactly what supadrift
+// is for migrations: a comparison of the description with reality.
 //
-// UZYCIE
-//   node tools/bramka-readme.js [--root <katalog>]
+// USAGE
+//   node tools/readme-gate.js [--root <dir>]
 //
-// Sprawdzenia wymagajace bazy uruchamiaja sie tylko wtedy, gdy dostepny jest
-// adres polaczenia. Pominiete sa WYPISYWANE, nie przemilczane — inaczej
-// "bramka przeszla" znaczyloby mniej, niz sie wydaje.
+// Checks that need a database run only when a connection address is
+// available. Skipped checks are PRINTED, not passed over in silence —
+// otherwise "the gate passed" would mean less than it appears.
 
 const fs = require('fs');
 const os = require('os');
@@ -43,21 +43,21 @@ function record(label, ok, detail) {
 }
 
 /**
- * Sprawdzenie, ktore policzylo ZERO elementow, nie jest sprawdzeniem — jest
- * cisza udajaca zgode. Tak wlasnie zachowala sie ta bramka na pierwszym
- * swiezym klonie: git zamienil LF na CRLF, ekstraktor blokow nie znalazl nic,
- * a czesc kontrol "przeszla", nie porownujac niczego z niczym.
+ * A check that counted ZERO items is not a check — it is silence pretending
+ * to be agreement. That is exactly how this gate behaved on the first fresh
+ * clone: git converted LF to CRLF, the block extractor found nothing, and
+ * some controls "passed" without comparing anything with anything.
  *
- * Dlatego kazda kontrola operujaca na zbiorze przechodzi przez ten helper:
- * pusty zbior jest bledem, a count sprawdzonych elementow stoi w wyniku,
- * zeby dalo sie ja zobaczyc golym okiem.
+ * So every control that operates on a set goes through this helper: an empty
+ * set is an error, and the count of checked items is in the result so it can
+ * be seen with the naked eye.
  */
 function recordSet(label, count, ok, detail) {
   if (count === 0) {
     results.push({
       label: label + ' (0)',
       ok: false,
-      detail: 'sprawdzono ZERO elementow — kontrola nie mialaby czego oblac',
+      detail: 'checked ZERO items — the control would have had nothing to fail',
     });
     return;
   }
@@ -68,14 +68,15 @@ function skip(label, reason) {
 }
 
 function readFile(p) {
-  // Klon z gita moze miec CRLF, drzewo robocze LF. Bez normalizacji ekstraktor
-  // blokow nie znajduje niczego i bramka "przechodzi" nie sprawdzajac nic.
+  // A git clone may have CRLF; the working tree may have LF. Without
+  // normalisation the block extractor finds nothing and the gate "passes"
+  // without checking anything.
   const CR = String.fromCharCode(13);
   const LF = String.fromCharCode(10);
   return fs.readFileSync(p, 'utf8').split(CR + LF).join(LF);
 }
 
-/** Wyciaga codeBlocks ``` z jezykiem. */
+/** Extracts ``` code blocks with a language tag. */
 function codeBlocks(text) {
   const out = [];
   const re = /```([a-z]*)\n([\s\S]*?)```/g;
@@ -99,7 +100,7 @@ function dirWithMigration(content) {
   return d;
 }
 
-// --- 1. odnosniki wzgledne ---------------------------------------------------
+// --- 1. relative links ------------------------------------------------------
 
 function checkLinks() {
   for (const [label, file] of [['README.md', EN], ['docs/reference.md', REF], ['README.pl.md', PL]]) {
@@ -109,13 +110,13 @@ function checkLinks() {
       .map((m) => m[1])
       .filter((c) => !/^https?:|^#|^mailto:/.test(c));
     const missingFiles = targets.filter((c) => !fs.existsSync(path.join(dir, c.split('#')[0])));
-    recordSet(label + ': odnosniki wzgledne', targets.length,
+    recordSet(label + ': relative links', targets.length,
       missingFiles.length === 0,
-      missingFiles.length ? 'missing plikow: ' + missingFiles.join(', ') : targets.join(', '));
+      missingFiles.length ? 'missing files: ' + missingFiles.join(', ') : targets.join(', '));
   }
 }
 
-// --- 2. count testow --------------------------------------------------------
+// --- 2. test count ----------------------------------------------------------
 
 function checkTestCount() {
   const r = spawnSync('npm', ['test'], {
@@ -126,8 +127,8 @@ function checkTestCount() {
   const passed = m ? Number(m[1]) : null;
   const failedCount = (/^# fail (\d+)$/m.exec(out) || /fail (\d+)/.exec(out) || [])[1];
 
-  record('npm test przechodzi', passed !== null && Number(failedCount || 0) === 0,
-    'przeszlo ' + passed + ', padlo ' + (failedCount || '?'));
+  record('npm test passes', passed !== null && Number(failedCount || 0) === 0,
+    'passed ' + passed + ', failed ' + (failedCount || '?'));
 
   for (const [label, file, pattern] of [
     ['docs/reference.md', REF, /(\d+)\s+tests/],
@@ -135,17 +136,17 @@ function checkTestCount() {
   ]) {
     const t = readFile(file);
     const declared = pattern.exec(t);
-    record(label + ': deklarowana liczba testow',
+    record(label + ': declared test count',
       !!declared && Number(declared[1]) === passed,
-      declared ? 'README mowi ' + declared[1] + ', naprawde ' + passed : 'missing deklaracji w README');
+      declared ? 'README says ' + declared[1] + ', actually ' + passed : 'missing declaration in README');
   }
 }
 
-// --- 3. opcje: README kontra --help -----------------------------------------
+// --- 3. options: README versus --help ---------------------------------------
 
 function checkOptions() {
   const r = run(['--help']);
-  record('--help konczy sie kodem 0', r.status === 0, 'kod ' + r.status);
+  record('--help exits with code 0', r.status === 0, 'code ' + r.status);
   const fromHelp = new Set([...(r.stdout || '').matchAll(/^\s{2}(--[a-z-]+)/gm)].map((m) => m[1]));
 
   for (const [label, file] of [['docs/reference.md', REF], ['README.pl.md', PL]]) {
@@ -157,14 +158,14 @@ function checkOptions() {
 
     const inventedInReadme = [...fromReadme].filter((o) => !fromHelp.has(o));
     const undocumented = [...fromHelp].filter((o) => !fromReadme.has(o));
-    recordSet(label + ': opcje zgodne z --help', fromReadme.size,
+    recordSet(label + ': options match --help', fromReadme.size,
       inventedInReadme.length === 0 && undocumented.length === 0,
-      (inventedInReadme.length ? 'w README, nie ma w kodzie: ' + inventedInReadme.join(' ') : '')
+      (inventedInReadme.length ? 'in README, not in code: ' + inventedInReadme.join(' ') : '')
       + (undocumented.length ? '  undocumented: ' + undocumented.join(' ') : ''));
   }
 }
 
-// --- 4. kody wyjscia ---------------------------------------------------------
+// --- 4. exit codes ----------------------------------------------------------
 
 function checkExitCodes() {
   const brokenDir = dirWithMigration('create function public.f() as $$ begin');
@@ -173,56 +174,57 @@ function checkExitCodes() {
   );
   try {
     const r2 = run(['--migrations', brokenDir], { env: { SUPADRIFT_DB_URL: undefined } });
-    record('kod 2 przy uszkodzonym wejsciu', r2.status === 2, 'kod ' + r2.status);
+    record('exit code 2 on damaged input', r2.status === 2, 'code ' + r2.status);
 
     const rBrak = run(['--migrations', healthyDir], { env: { SUPADRIFT_DB_URL: undefined } });
-    record('kod 2 przy braku adresu polaczenia', rBrak.status === 2, 'kod ' + rBrak.status);
+    record('exit code 2 when the connection address is missing', rBrak.status === 2, 'code ' + rBrak.status);
   } finally {
     fs.rmSync(brokenDir, { recursive: true, force: true });
     fs.rmSync(healthyDir, { recursive: true, force: true });
   }
 }
 
-// --- 5. block JSON z supadrift.json ------------------------------------------
+// --- 5. JSON block from supadrift.json --------------------------------------
 
 function checkJsonBlock() {
   const readKeys = ['allowOwnerOnly', 'allowNoPolicy', 'allowSearchPath', 'allowManual', 'ignoreRoles'];
   for (const [label, file] of [['docs/reference.md', REF], ['README.pl.md', PL]]) {
     const block = codeBlocks(readFile(file)).find((b) => b.lang === 'json' && /allow/.test(b.content));
-    if (!block) { record(label + ': block supadrift.json', false, 'nie znaleziono bloku'); continue; }
+    if (!block) { record(label + ': supadrift.json block', false, 'block not found'); continue; }
     let cfg = null;
     try { cfg = JSON.parse(block.content); } catch (e) {
-      record(label + ': block supadrift.json parsuje sie', false, e.message);
+      record(label + ': supadrift.json block parses', false, e.message);
       continue;
     }
     const unknownKeys = Object.keys(cfg).filter((k) => !k.startsWith('$') && !readKeys.includes(k));
-    record(label + ': block supadrift.json parsuje sie i uzywa czytanych kluczy',
+    record(label + ': supadrift.json block parses and uses keys the code reads',
       unknownKeys.length === 0,
-      unknownKeys.length ? 'klucze, ktorych kod nie czyta: ' + unknownKeys.join(', ') : Object.keys(cfg).join(', '));
+      unknownKeys.length ? 'keys the code does not read: ' + unknownKeys.join(', ') : Object.keys(cfg).join(', '));
   }
 }
 
-// --- 6. snippet YAML kontra prawdziwy file akcji ----------------------------
+// --- 6. YAML snippet versus the real action file ----------------------------
 
 function checkYaml() {
   const workflowFile = path.join(ROOT, 'examples', 'supadrift-workflow.yml');
-  if (!fs.existsSync(workflowFile)) { record('file akcji istnieje', false, workflowFile); return; }
+  if (!fs.existsSync(workflowFile)) { record('action file exists', false, workflowFile); return; }
   const workflow = readFile(workflowFile);
   const block = codeBlocks(readFile(EN)).find((b) => b.lang === 'yaml');
-  if (!block) { record('README.md: snippet YAML', false, 'nie znaleziono'); return; }
+  if (!block) { record('README.md: YAML snippet', false, 'not found'); return; }
 
   const required = ['security-events: write', 'SUPADRIFT_DB_URL', '--sarif', '--sarif-base',
     'upload-sarif', 'sarif_file'];
   const missing = required.filter((s) => !workflow.includes(s));
-  record('README.md: snippet YAML odpowiada plikowi akcji',
+  record('README.md: YAML snippet matches the action file',
     missing.length === 0,
-    missing.length ? 'w pliku akcji brakuje: ' + missing.join(', ') : required.length + ' elementow zgodnych');
+    missing.length ? 'missing from the action file: ' + missing.join(', ') : required.length + ' matching items');
 }
 
-// --- 7. przyklad zgloszenia kontra prawdziwe wyjscie -------------------------
+// --- 7. finding example versus real output ----------------------------------
 //
-// Najwazniejsze sprawdzenie. README pokazuje ksztalt zgloszenia; odtwarzamy ten
-// scenariusz PRAWDZIWYM kodem i porownujemy z tym, co narzedzie wypisuje.
+// The most important check. The README shows the shape of a finding; we
+// reproduce that scenario with the REAL code and compare it with what the
+// tool prints.
 
 function checkFindingExample() {
   const { buildExpected } = require(path.join(ROOT, 'src', 'expected'));
@@ -233,9 +235,10 @@ function checkFindingExample() {
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bramka-przyklad-'));
   try {
-    // Scenariusz z README: revoke bez pary, baza ma grant dla service_role.
-    // Zdrowa siostra JEST czescia scenariusza z README — bez niej podpowiedz
-    // roli nie ma sie od kogo uczyc i przyklad nie odtwarza sie wiernie.
+    // Scenario from the README: a revoke without a pair, the database has a
+    // grant for service_role. The healthy sibling IS part of the README
+    // scenario — without it the role hint has nobody to learn from and the
+    // example does not reproduce faithfully.
     fs.writeFileSync(path.join(dir, '20240110120000_claim_quota.sql'), [
       'create function public.claim_quota(p_user uuid, p_action text)',
       'returns boolean language plpgsql security definer',
@@ -270,10 +273,10 @@ function checkFindingExample() {
       }],
       close: async () => {},
     }, { schemas: ['public'] }).then(async (a) => {
-      // Wyzwalacze zdarzeniowe: jeden zglaszany, jeden uzgodniony jako reczny.
-      // Dzieki temu report zawiera takze sekcje, ktore README cytuje w rozdziale
-      // o szesciu wyzwalaczach — bez nich kontrola naglowkow nie mialaby czego
-      // porownac i zglaszalaby prawdziwe naglowki jako nonExistent.
+      // Event triggers: one reported, one agreed as manual. That way the
+      // report also contains the sections the README quotes in the chapter
+      // about the six triggers — without them the heading check would have
+      // nothing to compare and would report real headings as nonExistent.
       const { introspectEventTriggers } = require(path.join(ROOT, 'src', 'introspect'));
       const { compareEventTriggers } = require(path.join(ROOT, 'src', 'compare'));
       const evtRow = (name) => ({
@@ -297,7 +300,7 @@ function checkFindingExample() {
       const report = renderReport(ctx);
       const reportPl = renderReport({ ...ctx, options: { ...ctx.options, lang: 'pl' } });
 
-      // Frazy, ktore README obiecuje w tym miejscu — sprawdzane wobec WYNIKU.
+      // Phrases the README promises at this point — checked against the RESULT.
       const expected = [
         'IN BOTH, BUT DIFFERENT',
         'public.refund_quota(uuid, text)',
@@ -308,9 +311,9 @@ function checkFindingExample() {
         'grant execute on function public.refund_quota(uuid, text) to service_role;',
       ];
       const missing = expected.filter((f) => !report.includes(f));
-      recordSet('przyklad zgloszenia zgadza sie z prawdziwym wyjsciem', expected.length,
+      recordSet('finding example matches real output', expected.length,
         missing.length === 0,
-        missing.length ? 'w wyjsciu brakuje: ' + missing.join(' | ') : expected.length + ' fraz zgodnych');
+        missing.length ? 'missing from output: ' + missing.join(' | ') : expected.length + ' matching phrases');
 
       const readmeNeedles = [
         'IN BOTH, BUT DIFFERENT',
@@ -319,21 +322,21 @@ function checkFindingExample() {
       ];
       const readmeText = readFile(EN);
       const readmeMissing = readmeNeedles.filter((f) => !readmeText.includes(f));
-      recordSet('README.md cytuje angielskie naglowki raportu', readmeNeedles.length,
+      recordSet('README.md quotes English report headings', readmeNeedles.length,
         readmeMissing.length === 0,
-        readmeMissing.length ? 'w README brakuje: ' + readmeMissing.join(' | ') : 'ok');
+        readmeMissing.length ? 'missing from README: ' + readmeMissing.join(' | ') : 'ok');
 
       if (!fs.existsSync(path.join(ROOT, 'docs', 'demo.svg'))) {
-        record('docs/demo.svg istnieje', false, 'missing');
+        record('docs/demo.svg exists', false, 'missing');
       } else {
         const svg = readFile(path.join(ROOT, 'docs', 'demo.svg'));
-        record('docs/demo.svg istnieje', /#0d1117/.test(svg) && /#161b22/.test(svg)
+        record('docs/demo.svg exists', /#0d1117/.test(svg) && /#161b22/.test(svg)
           && /IN BOTH, BUT DIFFERENT/.test(svg) && /NO CALLABLE ROLE/.test(svg),
           'dark terminal SVG');
       }
 
-      // README i reference cytuja naglowki sekcji raportu. Sprawdzamy, czy kod
-      // NAPRAWDE je wypisuje.
+      // README and reference quote report section headings. We check whether
+      // the code REALLY prints them.
       for (const [label, file, haystack] of [
         ['README.md', EN, report],
         ['docs/reference.md', REF, report],
@@ -347,10 +350,10 @@ function checkFindingExample() {
         }
         if (!quoted.size) continue;
         const nonExistent = [...quoted].filter((h) => !haystack.includes(h));
-        recordSet(label + ': quoted naglowki sekcji istnieja w wyjsciu', quoted.size,
+        recordSet(label + ': quoted section headings exist in output', quoted.size,
           nonExistent.length === 0,
           nonExistent.length
-            ? 'kod NIE wypisuje: ' + nonExistent.join(' | ')
+            ? 'code does NOT print: ' + nonExistent.join(' | ')
             : [...quoted].join(' | '));
       }
     });
@@ -359,7 +362,7 @@ function checkFindingExample() {
   }
 }
 
-// --- 8. polecenia z blokow shell --------------------------------------------
+// --- 8. commands from shell blocks ------------------------------------------
 
 function checkCommands() {
   const wszystkie = [];
@@ -382,22 +385,22 @@ function checkCommands() {
     const argv = cmd.replace(/^node bin\/supadrift\.js\s*/, '').replace(/^supadrift\s*/, '')
       .split(/\s+/).filter(Boolean);
 
-    if (argv.includes('--via-cli')) { skip('polecenie: ' + cmd, 'wymaga Supabase CLI'); continue; }
+    if (argv.includes('--via-cli')) { skip('command: ' + cmd, 'requires Supabase CLI'); continue; }
     if (argv.includes('--migrations') && /\.\.\//.test(cmd)) {
-      skip('polecenie: ' + cmd, 'sciezka przykladowa, nie istnieje');
+      skip('command: ' + cmd, 'example path, does not exist');
       continue;
     }
-    // Takze polecenie BEZ argumentow wymaga bazy — jest w README pokazane jako
-    // uruchamiane z katalogu projektu, wiec dochodzi az do warstwy polaczenia.
+    // A command WITHOUT arguments also needs a database — the README shows it
+    // as run from the project directory, so it reaches the connection layer.
     if (!argv.includes('--help') && !hasDb) {
-      skip('polecenie: ' + cmd, 'wymaga adresu bazy');
+      skip('command: ' + cmd, 'requires a database address');
       continue;
     }
 
-    // Polecenie bez --migrations jest w README pokazane jako uruchamiane
-    // Z KATALOGU PROJEKTU SUPABASE. Zeby je naprawde uruchomic, a nie pominac,
-    // budujemy katalog o tym ksztalcie — inaczej sprawdzalibysmy tylko to,
-    // ze supadrift nie znajduje migracji tam, gdzie ich nie ma.
+    // A command without --migrations is shown in the README as run FROM THE
+    // SUPABASE PROJECT DIRECTORY. To actually run it rather than skip it, we
+    // build a directory of that shape — otherwise we would only be checking
+    // that supadrift does not find migrations where there are none.
     let cwd = ROOT;
     let tempDir = null;
     if (!argv.includes('--migrations') && !argv.includes('--help')) {
@@ -417,34 +420,34 @@ function checkCommands() {
     const r = run(argv, { cwd });
     if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
     executed++;
-    // Kod 0/1 to poprawne results; 2 znaczy blad uruchomienia.
+    // Code 0/1 is a valid result; 2 means a run error.
     if (r.status === 2 && !argv.includes('--help')) {
-      failures.push(cmd + ' -> kod 2: '
+      failures.push(cmd + ' -> exit code 2: '
         + ((r.stderr || '').split('\n').find((l) => l.includes('supadrift:')) || '').trim());
     }
   }
-  recordSet('polecenia z README uruchamiaja sie (z ' + unique.length + ' znalezionych)', executed,
+  recordSet('README commands run (of ' + unique.length + ' found)', executed,
     failures.length === 0, failures.join(' ; '));
 }
 
-// --- 9. metadane paczki ------------------------------------------------------
+// --- 9. package metadata ----------------------------------------------------
 
 function checkPackageMetadata() {
   const pkg = JSON.parse(readFile(path.join(ROOT, 'package.json')));
   const en = readFile(EN);
-  record('licencja w README zgadza sie z package.json',
+  record('license in README matches package.json',
     /MIT/.test(en) && pkg.license === 'MIT', 'package.json: ' + pkg.license);
-  record('file LICENSE istnieje i nie ma placeholdera',
+  record('LICENSE file exists and has no placeholder',
     fs.existsSync(path.join(ROOT, 'LICENSE'))
     && !/WPISZ|PLACEHOLDER|<.*>/.test(readFile(path.join(ROOT, 'LICENSE'))),
     'author: ' + (pkg.author || '(missing)'));
   const nodeVersion = /node-version: '(\d+)'/.exec(readFile(path.join(ROOT, 'examples', 'supadrift-workflow.yml')));
-  record('wersja Node w akcji spelnia engines z package.json',
+  record('Node version in the action satisfies engines from package.json',
     !!nodeVersion && Number(nodeVersion[1]) >= Number(String(pkg.engines.node).replace(/[^\d]/g, '')),
     'workflow: ' + (nodeVersion ? nodeVersion[1] : '?') + ', engines: ' + pkg.engines.node);
 }
 
-// --- przebieg ----------------------------------------------------------------
+// --- run --------------------------------------------------------------------
 
 (async () => {
   checkLinks();
@@ -457,21 +460,21 @@ function checkPackageMetadata() {
   checkCommands();
   checkTestCount();
 
-  console.log('BRAMKA README — ' + ROOT);
+  console.log('README GATE — ' + ROOT);
   console.log('='.repeat(78));
   let failed = 0;
   for (const w of results) {
     if (w.skip) {
-      console.log('  POMIN  ' + w.label + (w.detail ? '   (' + w.detail + ')' : ''));
+      console.log('  SKIP  ' + w.label + (w.detail ? '   (' + w.detail + ')' : ''));
       continue;
     }
     if (!w.ok) failed++;
-    console.log('  ' + (w.ok ? 'OK   ' : 'BLAD ') + '  ' + w.label);
+    console.log('  ' + (w.ok ? 'OK   ' : 'FAIL ') + '  ' + w.label);
     if (w.detail) console.log('           ' + w.detail);
   }
   console.log('='.repeat(78));
   const skipped = results.filter((w) => w.skip).length;
-  console.log('sprawdzen: ' + (results.length - skipped) + ', niezgodnosci: ' + failed
-    + ', pominietych: ' + skipped);
+  console.log('checks: ' + (results.length - skipped) + ', mismatches: ' + failed
+    + ', skipped: ' + skipped);
   process.exitCode = failed === 0 ? 0 : 1;
 })();
