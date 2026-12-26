@@ -1,5 +1,5 @@
 name: 'supadrift — Supabase RLS & Migration Security Audit'
-description: 'Audit Supabase SQL migrations for missing RLS, permissive write policies, SECURITY DEFINER search_path risks, and permission drift.'
+description: 'Check Supabase SQL migrations for missing RLS, open write policies, unpinned SECURITY DEFINER functions and drift.'
 branding:
   icon: 'shield'
   color: 'green'

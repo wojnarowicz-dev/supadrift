@@ -1,0 +1,71 @@
+# supadrift — the action itself, run the way a workflow runs it.
+#
+# ci.yml tests the command line. This file calls action.yml, so a mistake in
+# its inputs, its shell or its outputs shows up here and not in somebody else's
+# build. The sample is written by the job.
+
+name: action
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  action:
+    name: uses ./ (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: prepare a sample with one known finding
+        shell: bash
+        run: |
+          mkdir action-sample
+          echo 'create table public.notes (id bigint primary key, body text);' > action-sample/0001_notes.sql
+
+      - name: run the action
+        id: audit
+        uses: ./
+        with:
+          path: action-sample
+          fail-on-findings: 'false'
+
+      - name: check the outputs
+        shell: bash
+        env:
+          COUNT: ${{ steps.audit.outputs.findings-count }}
+          SARIF: ${{ steps.audit.outputs.sarif-file }}
+        run: |
+          echo "findings-count=$COUNT sarif-file=$SARIF"
+          test "$COUNT" = "1"
+          test -s "$SARIF"
+          test "$SARIF" = "supadrift.sarif"
+
+      # The default is to fail the build. A step that cannot go red is not a gate.
+      - name: run it again with the default setting
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          path: action-sample
+
+      - name: the default setting fails on a finding
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.gate.outcome }}
+        run: test "$OUTCOME" = "failure"
