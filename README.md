@@ -1,12 +1,20 @@
+<div align="center">
+
 # supadrift
 
-[![tests](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml/badge.svg)](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml)
+**Compares the permissions your SQL migrations describe with the ones your Supabase database enforces.**
+
+[![CI](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml/badge.svg)](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/supadrift.svg)](https://www.npmjs.com/package/supadrift)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**English** · [Polski](README.pl.md)
+<sub>Claude Code plugin · MCP server · GitHub Action · Node 18+ · Linux and Windows</sub>
 
-**supadrift compares the permissions your SQL migrations describe with the permissions actually in force in a Supabase database.**
+[Quick start](#quick-start) · [What it checks](#what-it-checks) · [MCP](#mcp) · [Reference](docs/reference.md) · [Polski](README.pl.md)
+
+![supadrift catching permission drift in a dark terminal](https://raw.githubusercontent.com/wojnarowicz-dev/supadrift/main/docs/demo.svg)
+
+</div>
 
 Schema diff tools compare tables, columns, and indexes. supadrift compares who is allowed to do what: `GRANT`/`REVOKE` on functions, RLS policies, `SECURITY DEFINER` `search_path`, and table or column grants. It is read-only, independent of Supabase, and documented in full in [docs/reference.md](docs/reference.md).
 
@@ -22,7 +30,7 @@ Node 18 or newer. `--via-cli` reads a project already linked in the Supabase CLI
 
 `--help` lists every flag. Exit code `2` means the tool could not check, which is not the same as a clean run.
 
-![supadrift catching permission drift in a dark terminal](https://raw.githubusercontent.com/wojnarowicz-dev/supadrift/main/docs/demo.svg)
+This page describes 0.3.0. npm still serves 0.2.1; until 0.3.0 is published, install the current code in your project with `npm install -D github:wojnarowicz-dev/supadrift` and the command above will use it.
 
 ```
 $ npx supadrift --via-cli --migrations supabase/migrations
@@ -101,7 +109,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: wojnarowicz-dev/supadrift@v0.3.0
+      - uses: wojnarowicz-dev/supadrift@main
         with:
           path: supabase/migrations
           mode: rls
