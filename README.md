@@ -10,7 +10,7 @@
 
 <sub>Claude Code plugin · MCP server · GitHub Action · Node 18+ · Linux and Windows</sub>
 
-[Quick start](#quick-start) · [GitHub Action](#github-action) · [What it checks](#what-it-checks) · [MCP](#mcp) · [Reference](docs/reference.md) · [Polski](README.pl.md)
+[Quick start](#quick-start) · [GitHub Action](#github-action) · [What it checks](#what-it-checks) · [MCP](#mcp) · [Reference](docs/reference.md)
 
 ![supadrift catching permission drift in a dark terminal](https://raw.githubusercontent.com/wojnarowicz-dev/supadrift/main/docs/demo.svg)
 
@@ -133,4 +133,4 @@ Related MIT tools: [odd-one-out](https://github.com/wojnarowicz-dev/odd-one-out)
 
 From a clone: `npm install` then `node bin/supadrift.js --help`. Installed from the registry, the command is `supadrift` or `npx supadrift`.
 
-Polish documentation: [README.pl.md](README.pl.md). Changelog: [CHANGELOG.md](CHANGELOG.md). Licence: [MIT](LICENSE).
+Changelog: [CHANGELOG.md](CHANGELOG.md). Licence: [MIT](LICENSE).
