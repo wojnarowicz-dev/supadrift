@@ -150,6 +150,39 @@ test('CLI --format github escapes reserved characters in the message body', () =
   assert.doesNotMatch(line, /100% open/);
 });
 
+test('writeActionReport does not call a missing SARIF file a clean pass', () => {
+  const { writeActionReport } = require('../src/github-format');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-missing-sarif-'));
+  const summaryFile = path.join(work, 'step-summary.md');
+  fs.writeFileSync(summaryFile, '', 'utf8');
+  const missing = path.join(work, 'missing.sarif');
+  const chunks = [];
+  const original = process.stdout.write;
+  process.stdout.write = (chunk) => {
+    chunks.push(String(chunk));
+    return true;
+  };
+  try {
+    writeActionReport({
+      sarifPath: missing,
+      format: 'sarif',
+      annotations: 'true',
+      stepSummary: summaryFile,
+    });
+  } finally {
+    process.stdout.write = original;
+  }
+  const out = chunks.join('');
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  try {
+    assert.doesNotMatch(out, /0 findings \(clean pass\)/);
+    assert.doesNotMatch(summary, /Clean pass: 0 findings/);
+    assert.match(out + summary, /could not check|SARIF report missing|failed/i);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('CLI --help documents --format github', () => {
   const r = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8', timeout: 15000 });
   assert.equal(r.status, 0);

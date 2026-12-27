@@ -77,6 +77,46 @@ test('action.yml exposes annotations and SHA-pinned upload-sarif inputs', () => 
     /github\/codeql-action\/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea/
   );
   assert.match(yml, /# v4\.39\.4/);
+  assert.match(yml, /always\(\)\s*&&\s*inputs\.upload-sarif\s*==\s*'true'/);
+});
+
+test('action run does not write a clean summary when the audit cannot check', () => {
+  const { extractActionRunScript } = require('./helpers/action-script');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-fail-'));
+  const outputFile = path.join(work, 'github-output.txt');
+  const summaryFile = path.join(work, 'step-summary.md');
+  fs.writeFileSync(outputFile, '', 'utf8');
+  fs.writeFileSync(summaryFile, '', 'utf8');
+  const script = extractActionRunScript();
+  const r = spawnSync('bash', ['-c', script], {
+    encoding: 'utf8',
+    timeout: 30000,
+    cwd: work,
+    env: Object.assign({}, process.env, {
+      INPUT_PATH: path.join(work, 'missing-migrations'),
+      INPUT_MODE: 'rls',
+      INPUT_FORMAT: 'sarif',
+      INPUT_SARIF_FILE: path.join(work, 'supadrift.sarif'),
+      INPUT_FAIL_ON_FINDINGS: 'true',
+      INPUT_SCHEMAS: 'public',
+      INPUT_ANNOTATIONS: 'true',
+      GITHUB_ACTION_PATH: ROOT,
+      GITHUB_OUTPUT: outputFile,
+      GITHUB_STEP_SUMMARY: summaryFile,
+      RUNNER_TEMP: work,
+      LANG: 'C',
+      LC_ALL: 'C',
+    }),
+  });
+  try {
+    assert.equal(r.status, 2, 'stderr: ' + r.stderr + '\nstdout: ' + r.stdout);
+    const summary = fs.readFileSync(summaryFile, 'utf8');
+    assert.doesNotMatch(r.stdout, /0 findings \(clean pass\)/);
+    assert.doesNotMatch(summary, /Clean pass: 0 findings/);
+    assert.match((r.stdout || '') + summary, /could not check|SARIF report missing|failed/i);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test('offline rls mode runs without the pg package', () => {

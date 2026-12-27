@@ -1,5 +1,8 @@
 'use strict';
 
+const fs = require('fs');
+const { redact } = require('./secrets');
+
 // GitHub Actions workflow commands and CI summaries.
 // Escaping follows actions/toolkit: data escapes %, CR, LF; properties also
 // escape colon and comma so file paths cannot break the command parser.
@@ -128,27 +131,38 @@ function markdownSummary(doc) {
   return rows.join('\n');
 }
 
+function couldNotCheckSummary() {
+  return {
+    human: 'supadrift: could not check (SARIF report missing)\n',
+    markdown: '## supadrift\n\nCould not check: SARIF report missing.\n',
+  };
+}
+
 function writeActionReport(opts) {
-  const fs = require('fs');
   const sarifPath = opts.sarifPath;
   const format = opts.format || 'sarif';
   const annotations = opts.annotations !== 'false';
-  let doc = { runs: [{ results: [] }] };
-  if (sarifPath && fs.existsSync(sarifPath)) {
-    doc = JSON.parse(fs.readFileSync(sarifPath, 'utf8'));
+  const summaryPath = opts.stepSummary || process.env.GITHUB_STEP_SUMMARY;
+
+  if (!sarifPath || !fs.existsSync(sarifPath)) {
+    const missing = couldNotCheckSummary();
+    process.stdout.write(redact(missing.human));
+    if (summaryPath) fs.appendFileSync(summaryPath, redact(missing.markdown), 'utf8');
+    return;
   }
 
+  const doc = JSON.parse(fs.readFileSync(sarifPath, 'utf8'));
+
   if (format === 'sarif') {
-    process.stdout.write(humanSummary(doc));
+    process.stdout.write(redact(humanSummary(doc)));
   }
 
   if (annotations && format !== 'github') {
-    process.stdout.write(formatGithubOutput(findingsFromSarif(doc)));
+    process.stdout.write(redact(formatGithubOutput(findingsFromSarif(doc))));
   }
 
-  const summaryPath = opts.stepSummary || process.env.GITHUB_STEP_SUMMARY;
   if (summaryPath) {
-    fs.appendFileSync(summaryPath, markdownSummary(doc), 'utf8');
+    fs.appendFileSync(summaryPath, redact(markdownSummary(doc)), 'utf8');
   }
 }
 

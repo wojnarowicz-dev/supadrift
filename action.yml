@@ -104,6 +104,15 @@ runs:
         node "$GITHUB_ACTION_PATH/bin/supadrift.js" "${ARGS[@]}" > "$OUT_FILE"
         EXIT_CODE=$?
 
+        if [ "$EXIT_CODE" -eq 2 ]; then
+          cat "$OUT_FILE"
+          SARIF_PATH="$SARIF_PATH" INPUT_FORMAT="$INPUT_FORMAT" INPUT_ANNOTATIONS="false" \
+            node "$GITHUB_ACTION_PATH/src/github-format.js"
+          echo "findings_count=0" >> "$GITHUB_OUTPUT"
+          echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
+          exit 2
+        fi
+
         if [ "$INPUT_FORMAT" = "sarif" ]; then
           :
         else
@@ -121,9 +130,6 @@ runs:
         echo "findings_count=$FINDINGS_COUNT" >> "$GITHUB_OUTPUT"
         echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
 
-        if [ "$EXIT_CODE" -eq 2 ]; then
-          exit 2
-        fi
         if [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]; then
           if [ "${FINDINGS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
             exit 1
@@ -135,7 +141,7 @@ runs:
         exit 0
 
     - name: Upload SARIF
-      if: ${{ inputs.upload-sarif == 'true' }}
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
       uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
       with:
         sarif_file: ${{ steps.run.outputs.sarif_file }}

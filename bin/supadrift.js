@@ -284,7 +284,7 @@ async function main() {
     if (o.format === 'sarif' && sarifBuilt) {
       process.stdout.write(JSON.stringify(sarifBuilt.doc, null, 2) + '\n');
     } else if (o.format === 'github' && sarifBuilt) {
-      process.stdout.write(formatGithubOutput(findingsFromSarif(sarifBuilt.doc)));
+      process.stdout.write(secrets.redact(formatGithubOutput(findingsFromSarif(sarifBuilt.doc))));
     } else if (o.format === 'json' || o.json) {
       process.stdout.write(JSON.stringify(audit, null, 2) + '\n');
     } else if (!o.quiet) {
@@ -437,7 +437,7 @@ async function main() {
     });
     const sarifJson = secrets.redact(JSON.stringify(doc, null, 2)) + '\n';
     if (o.format === 'github') {
-      process.stdout.write(formatGithubOutput(findingsFromSarif(doc)));
+      process.stdout.write(secrets.redact(formatGithubOutput(findingsFromSarif(JSON.parse(sarifJson)))));
     } else {
       process.stdout.write(sarifJson);
     }
@@ -449,7 +449,7 @@ async function main() {
     if (o.fixFile) {
       fs.writeFileSync(path.resolve(o.fixFile), secrets.redact(fixSql), 'utf8');
     }
-    return exitCodeFor(summary, { sarif: o.format === 'sarif' });
+    return exitCodeFor(summary, { sarif: o.format === 'sarif' || !!o.sarifFile });
   }
 
   if (o.json) {

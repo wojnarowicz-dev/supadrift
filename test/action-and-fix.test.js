@@ -131,8 +131,8 @@ test('GitHub Action fail-on-findings fails the job in rls mode when findings exi
 
 function extractActionDecisionScript() {
   const script = extractActionRunScript();
-  const idx = script.indexOf('if [ "$EXIT_CODE" -eq 2 ]');
-  assert.ok(idx !== -1, 'action.yml must keep the fatal-error and fail-on-findings decision');
+  const idx = script.indexOf('if [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]');
+  assert.ok(idx !== -1, 'action.yml must keep the fail-on-findings decision');
   return script.slice(idx);
 }
 
@@ -254,6 +254,99 @@ test('CLI --rls --format sarif still exits 1 when findings exist', () => {
   });
   assert.equal(r.status, 1, 'stderr: ' + r.stderr);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('CLI drift --format github --sarif exits 0 when findings exist', () => {
+  const project = makeTempDir('supadrift-github-sarif-exit-');
+  const migrations = path.join(project, 'migrations');
+  fs.mkdirSync(migrations);
+  fs.writeFileSync(path.join(migrations, '20260101000000_fn.sql'),
+    'CREATE FUNCTION public.only_in_migrations() RETURNS void LANGUAGE sql AS $$ SELECT 1; $$;\n',
+    'utf8');
+  const fake = writeFakeSupabase(project);
+  const sarifFile = path.join(project, 'drift.sarif');
+  const r = spawnSync(process.execPath, [
+    BIN, '--via-cli', '--workdir', project, '--migrations', migrations,
+    '--format', 'github', '--sarif', sarifFile, '--sarif-base', project, '--no-fix',
+  ], {
+    encoding: 'utf8',
+    timeout: 30000,
+    cwd: project,
+    env: Object.assign({}, process.env, {
+      SUPADRIFT_SUPABASE_BIN: fake,
+      SUPADRIFT_DB_URL: undefined,
+      LANG: 'C',
+      LC_ALL: 'C',
+    }),
+  });
+  try {
+    assert.equal(r.status, 0, 'drift --format github --sarif must keep the SARIF exit contract; stderr: ' + r.stderr);
+    assert.match(r.stdout, /^::(error|warning|notice) /m);
+    assert.equal(fs.existsSync(sarifFile), true);
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('CLI drift --format github redacts secrets from annotations', () => {
+  const project = makeTempDir('supadrift-github-redact-');
+  const migrations = path.join(project, 'migrations');
+  fs.mkdirSync(migrations);
+  const secret = 'sb_secret_abcdef123456';
+  fs.writeFileSync(path.join(migrations, '20260101000000_policy.sql'),
+    [
+      'CREATE TABLE public.notes (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.notes ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "notes_read" ON public.notes FOR SELECT TO authenticated USING (body = \'' + secret + '\');',
+    ].join('\n'),
+    'utf8');
+  const fakeImpl = path.join(project, 'fake-supabase-secret.js');
+  fs.writeFileSync(fakeImpl, `'use strict';
+const fs = require('fs');
+const args = process.argv.slice(2);
+if (args.includes('--version')) { process.stdout.write('2.0.0\\n'); process.exit(0); }
+const fileFlag = args.indexOf('-f');
+const sql = fileFlag === -1 ? '' : fs.readFileSync(args[fileFlag + 1], 'utf8');
+let rows = [];
+if (sql.includes('pg_event_trigger')) rows = [];
+else if (sql.includes('pg_trigger')) rows = [];
+else if (sql.includes('pg_default_acl')) rows = [{ schema: '', owner: 'postgres', objtype: 'r', acl: [], server_version: '150000' }];
+else if (sql.includes('pg_policy')) rows = [{ schema: 'public', table_name: 'notes', name: 'notes_read', cmd: 'r', permissive: true, roles: ['authenticated'], using_expr: 'true', check_expr: null }];
+else if (sql.includes('attacl')) rows = [];
+else if (sql.includes('relrowsecurity')) rows = [{ schema: 'public', name: 'notes', rls: true, force_rls: false, kind: 'r', owner: 'postgres', acl: [], acl_is_default: true }];
+else if (sql.includes('pg_proc')) rows = [];
+process.stdout.write(JSON.stringify(rows) + '\\n');
+`, 'utf8');
+  let fake;
+  if (process.platform === 'win32') {
+    fake = path.join(project, 'fake-supabase-secret.cmd');
+    fs.writeFileSync(fake, '@echo off\r\n"' + process.execPath + '" "' + fakeImpl + '" %*\r\n', 'utf8');
+  } else {
+    fake = path.join(project, 'fake-supabase-secret');
+    fs.writeFileSync(fake, '#!/usr/bin/env node\n' + fs.readFileSync(fakeImpl, 'utf8'), 'utf8');
+    fs.chmodSync(fake, 0o755);
+  }
+  const r = spawnSync(process.execPath, [
+    BIN, '--via-cli', '--workdir', project, '--migrations', migrations,
+    '--format', 'github', '--sarif-base', project, '--no-fix',
+  ], {
+    encoding: 'utf8',
+    timeout: 30000,
+    cwd: project,
+    env: Object.assign({}, process.env, {
+      SUPADRIFT_SUPABASE_BIN: fake,
+      SUPADRIFT_DB_URL: undefined,
+      LANG: 'C',
+      LC_ALL: 'C',
+    }),
+  });
+  try {
+    assert.match(r.stdout, /^::(error|warning|notice) /m, 'stdout: ' + r.stdout + '\nstderr: ' + r.stderr);
+    assert.doesNotMatch(r.stdout, new RegExp(secret));
+    assert.match(r.stdout, /USUNIETE|USUNIETY/);
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
 });
 
 test('CLI drift --format sarif still writes the --fix migration file', () => {
