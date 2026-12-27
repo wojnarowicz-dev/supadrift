@@ -22,6 +22,14 @@ Supabase Security Advisor looks only at the database. File-only linters look onl
 
 ## Quick start
 
+From a clone, run the offline audit against the example migrations. The `examples/migrations` directory ships with the clone; it is not included in the npm package.
+
+```bash
+npx supadrift --rls --migrations examples/migrations
+```
+
+For your own project:
+
 ```bash
 npx supadrift --rls --migrations supabase/migrations
 ```
@@ -39,6 +47,8 @@ Node 18 or newer. `--via-cli` reads a project already linked in the Supabase CLI
 This page describes 0.3.0. npm still serves 0.2.1; until 0.3.0 is published, install the current code in your project with `npm install -D github:wojnarowicz-dev/supadrift` and the command above will use it.
 
 The demo reports `IN BOTH, BUT DIFFERENT` for `public.restore_note(uuid)`: the database grants `EXECUTE` to `service_role`; the migrations do not. After the revoke from `public`, the same function is listed under `NO CALLABLE ROLE` — only the owner can call it.
+
+The demo SVG runs `supadrift --via-cli --migrations supabase/migrations`, which compares migrations against a linked database. That is a different mode from the offline `--rls` audit in Quick start.
 
 | exit | meaning |
 |---|---|
