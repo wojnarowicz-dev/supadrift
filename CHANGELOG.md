@@ -9,6 +9,7 @@ All notable changes to this project are documented in this file.
 * SARIF 2.1.0 rule definitions include `helpUri`, `help`, and GitHub `security-severity`, `tags`, and `precision` properties.
 * `SECURITY.md`, weekly Dependabot updates, and least-privilege workflow permissions harden the supply chain.
 * Drift `--format github` redacts secrets, keeps the SARIF exit contract when `--sarif` writes a file, and the Action reports a failed audit as "could not check" instead of a clean pass. SARIF upload still runs after findings when `upload-sarif` is enabled.
+* The Action deletes a leftover SARIF file before each run, reports exit code 2 as "could not complete the check", and uploads SARIF only when the report file exists.
 
 * `SET search_path = ''` on a `SECURITY DEFINER` function is read as an explicit empty path. The drift check reported it as `(not set)` and suggested replacing it with `public, pg_temp`. The offline `--rls` audit already accepted it. A missing path, `public` alone, and a misplaced `pg_temp` are still reported. When the database already has the empty path, the repair keeps `''` instead of emitting `set search_path = , pg_temp`. A live path of only `pg_temp` stays `pg_temp`.
 

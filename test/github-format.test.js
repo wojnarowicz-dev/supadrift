@@ -150,6 +150,42 @@ test('CLI --format github escapes reserved characters in the message body', () =
   assert.doesNotMatch(line, /100% open/);
 });
 
+test('writeActionReport does not treat a stale clean SARIF as success after exit 2', () => {
+  const { writeActionReport } = require('../src/github-format');
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-stale-report-'));
+  const summaryFile = path.join(work, 'step-summary.md');
+  const sarifPath = path.join(work, 'stale.sarif');
+  fs.writeFileSync(summaryFile, '', 'utf8');
+  fs.writeFileSync(sarifPath, JSON.stringify({ version: '2.1.0', runs: [{ results: [] }] }), 'utf8');
+  const chunks = [];
+  const original = process.stdout.write;
+  process.stdout.write = (chunk) => {
+    chunks.push(String(chunk));
+    return true;
+  };
+  try {
+    writeActionReport({
+      sarifPath,
+      format: 'sarif',
+      annotations: 'true',
+      stepSummary: summaryFile,
+      exitCode: 2,
+    });
+  } finally {
+    process.stdout.write = original;
+  }
+  const out = chunks.join('');
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  try {
+    assert.doesNotMatch(out, /0 findings \(clean pass\)/);
+    assert.doesNotMatch(summary, /Clean pass: 0 findings/);
+    assert.match(out + summary, /could not complete the check/i);
+    assert.match(out, /^::error::/m);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('writeActionReport does not call a missing SARIF file a clean pass', () => {
   const { writeActionReport } = require('../src/github-format');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-missing-sarif-'));

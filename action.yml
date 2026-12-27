@@ -100,17 +100,19 @@ runs:
           SARIF_PATH="${RUNNER_TEMP:-/tmp}/supadrift.sarif"
         fi
         ARGS+=("--sarif" "$SARIF_PATH")
+        rm -f "$SARIF_PATH"
 
         node "$GITHUB_ACTION_PATH/bin/supadrift.js" "${ARGS[@]}" > "$OUT_FILE"
         EXIT_CODE=$?
 
-        if [ "$EXIT_CODE" -eq 2 ]; then
+        if [ "$EXIT_CODE" -ne 0 ] && [ "$EXIT_CODE" -ne 1 ]; then
           cat "$OUT_FILE"
-          SARIF_PATH="$SARIF_PATH" INPUT_FORMAT="$INPUT_FORMAT" INPUT_ANNOTATIONS="false" \
+          SARIF_PATH="$SARIF_PATH" INPUT_FORMAT="$INPUT_FORMAT" INPUT_ANNOTATIONS="$INPUT_ANNOTATIONS" \
+            EXIT_CODE="$EXIT_CODE" \
             node "$GITHUB_ACTION_PATH/src/github-format.js"
           echo "findings_count=0" >> "$GITHUB_OUTPUT"
           echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
-          exit 2
+          exit "$EXIT_CODE"
         fi
 
         if [ "$INPUT_FORMAT" = "sarif" ]; then
@@ -140,8 +142,21 @@ runs:
         fi
         exit 0
 
-    - name: Upload SARIF
+    - name: Check SARIF file exists
+      id: sarif-present
       if: ${{ always() && inputs.upload-sarif == 'true' }}
+      shell: bash
+      env:
+        SARIF_PATH: ${{ steps.run.outputs.sarif_file }}
+      run: |
+        if [ -n "$SARIF_PATH" ] && [ -f "$SARIF_PATH" ]; then
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.sarif-present.outputs.exists == 'true' }}
       uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
       with:
         sarif_file: ${{ steps.run.outputs.sarif_file }}

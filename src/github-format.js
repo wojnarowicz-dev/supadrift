@@ -131,10 +131,12 @@ function markdownSummary(doc) {
   return rows.join('\n');
 }
 
-function couldNotCheckSummary() {
+function couldNotCheckSummary(exitCode) {
+  const code = exitCode || 2;
   return {
-    human: 'supadrift: could not check (SARIF report missing)\n',
-    markdown: '## supadrift\n\nCould not check: SARIF report missing.\n',
+    human: 'supadrift: could not check — could not complete the check (exit code ' + code + ')\n',
+    markdown: '## supadrift\n\nCould not check: could not complete the check (exit code ' + code + ').\n',
+    annotation: '::error::supadrift could not complete the check (exit code ' + code + ')\n',
   };
 }
 
@@ -143,10 +145,15 @@ function writeActionReport(opts) {
   const format = opts.format || 'sarif';
   const annotations = opts.annotations !== 'false';
   const summaryPath = opts.stepSummary || process.env.GITHUB_STEP_SUMMARY;
+  const exitCode = opts.exitCode != null && opts.exitCode !== ''
+    ? Number(opts.exitCode)
+    : null;
+  const failedCheck = exitCode !== null && Number.isFinite(exitCode) && exitCode !== 0 && exitCode !== 1;
 
-  if (!sarifPath || !fs.existsSync(sarifPath)) {
-    const missing = couldNotCheckSummary();
+  if (failedCheck || !sarifPath || !fs.existsSync(sarifPath)) {
+    const missing = couldNotCheckSummary(failedCheck ? exitCode : 2);
     process.stdout.write(redact(missing.human));
+    if (annotations) process.stdout.write(redact(missing.annotation));
     if (summaryPath) fs.appendFileSync(summaryPath, redact(missing.markdown), 'utf8');
     return;
   }
@@ -172,6 +179,7 @@ if (require.main === module) {
     format: process.env.INPUT_FORMAT || 'sarif',
     annotations: process.env.INPUT_ANNOTATIONS || 'true',
     stepSummary: process.env.GITHUB_STEP_SUMMARY,
+    exitCode: process.env.EXIT_CODE,
   });
 }
 

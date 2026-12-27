@@ -44,7 +44,10 @@ test('action.yml never interpolates github.action_path or inputs inside run scri
   for (const block of blocks) {
     assert.doesNotMatch(block, /\$\{\{\s*github\.action_path\s*\}\}/);
     assert.doesNotMatch(block, /\$\{\{\s*inputs\./);
-    assert.match(block, /\$GITHUB_ACTION_PATH/);
+    assert.doesNotMatch(block, /\$\{\{\s*steps\./);
+    if (block.includes('supadrift.js') || block.includes('npm ci')) {
+      assert.match(block, /\$GITHUB_ACTION_PATH/);
+    }
   }
   assert.match(yml, /GITHUB_ACTION_PATH:\s*\$\{\{\s*github\.action_path\s*\}\}/);
 });
@@ -78,44 +81,106 @@ test('action.yml exposes annotations and SHA-pinned upload-sarif inputs', () => 
   );
   assert.match(yml, /# v4\.39\.4/);
   assert.match(yml, /always\(\)\s*&&\s*inputs\.upload-sarif\s*==\s*'true'/);
+  assert.match(yml, /steps\.sarif-present\.outputs\.exists\s*==\s*'true'/);
+  assert.match(yml, /\[ -f "\$SARIF_PATH" \]/);
 });
 
-test('action run does not write a clean summary when the audit cannot check', () => {
+function runFailingAction(opts) {
   const { extractActionRunScript } = require('./helpers/action-script');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-fail-'));
   const outputFile = path.join(work, 'github-output.txt');
   const summaryFile = path.join(work, 'step-summary.md');
   fs.writeFileSync(outputFile, '', 'utf8');
   fs.writeFileSync(summaryFile, '', 'utf8');
-  const script = extractActionRunScript();
-  const r = spawnSync('bash', ['-c', script], {
+  const sarifFile = path.join(work, 'supadrift.sarif');
+  if (opts.staleSarif) {
+    fs.writeFileSync(sarifFile, JSON.stringify({
+      version: '2.1.0',
+      runs: [{ results: [] }],
+    }, null, 2), 'utf8');
+  }
+  const env = Object.assign({}, process.env, {
+    INPUT_PATH: opts.migrationsDir,
+    INPUT_MODE: opts.mode || 'rls',
+    INPUT_FORMAT: 'sarif',
+    INPUT_SARIF_FILE: sarifFile,
+    INPUT_FAIL_ON_FINDINGS: 'true',
+    INPUT_SCHEMAS: 'public',
+    INPUT_ANNOTATIONS: 'true',
+    GITHUB_ACTION_PATH: ROOT,
+    GITHUB_OUTPUT: outputFile,
+    GITHUB_STEP_SUMMARY: summaryFile,
+    RUNNER_TEMP: work,
+    LANG: 'C',
+    LC_ALL: 'C',
+  }, opts.env || {});
+  if (opts.clearDbUrl) {
+    delete env.SUPADRIFT_DB_URL;
+    delete env.SUPABASE_DB_URL;
+    delete env.DATABASE_URL;
+  }
+  const r = spawnSync('bash', ['-c', extractActionRunScript()], {
     encoding: 'utf8',
     timeout: 30000,
     cwd: work,
-    env: Object.assign({}, process.env, {
-      INPUT_PATH: path.join(work, 'missing-migrations'),
-      INPUT_MODE: 'rls',
-      INPUT_FORMAT: 'sarif',
-      INPUT_SARIF_FILE: path.join(work, 'supadrift.sarif'),
-      INPUT_FAIL_ON_FINDINGS: 'true',
-      INPUT_SCHEMAS: 'public',
-      INPUT_ANNOTATIONS: 'true',
-      GITHUB_ACTION_PATH: ROOT,
-      GITHUB_OUTPUT: outputFile,
-      GITHUB_STEP_SUMMARY: summaryFile,
-      RUNNER_TEMP: work,
-      LANG: 'C',
-      LC_ALL: 'C',
-    }),
+    env,
+  });
+  return { result: r, work, summaryFile, sarifFile };
+}
+
+function assertCouldNotCheck(run) {
+  const summary = fs.readFileSync(run.summaryFile, 'utf8');
+  const combined = (run.result.stdout || '') + summary;
+  assert.equal(run.result.status, 2, 'stderr: ' + run.result.stderr + '\nstdout: ' + run.result.stdout);
+  assert.doesNotMatch(run.result.stdout, /0 findings \(clean pass\)/);
+  assert.doesNotMatch(summary, /Clean pass: 0 findings/);
+  assert.match(combined, /could not complete the check/i);
+  assert.match(combined, /exit code 2/i);
+  assert.match(run.result.stdout, /^::error::/m);
+}
+
+test('action run does not write a clean summary when the migrations directory is missing', () => {
+  const workHint = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-missing-path-'));
+  const run = runFailingAction({
+    migrationsDir: path.join(workHint, 'missing-migrations'),
   });
   try {
-    assert.equal(r.status, 2, 'stderr: ' + r.stderr + '\nstdout: ' + r.stdout);
-    const summary = fs.readFileSync(summaryFile, 'utf8');
-    assert.doesNotMatch(r.stdout, /0 findings \(clean pass\)/);
-    assert.doesNotMatch(summary, /Clean pass: 0 findings/);
-    assert.match((r.stdout || '') + summary, /could not check|SARIF report missing|failed/i);
+    assertCouldNotCheck(run);
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
+    fs.rmSync(run.work, { recursive: true, force: true });
+    fs.rmSync(workHint, { recursive: true, force: true });
+  }
+});
+
+test('action run ignores a stale SARIF file when the audit cannot check', () => {
+  const workHint = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-stale-sarif-'));
+  const run = runFailingAction({
+    migrationsDir: path.join(workHint, 'missing-migrations'),
+    staleSarif: true,
+  });
+  try {
+    assertCouldNotCheck(run);
+    assert.equal(fs.existsSync(run.sarifFile), false, 'stale SARIF must be removed before a failed run can be summarized');
+  } finally {
+    fs.rmSync(run.work, { recursive: true, force: true });
+    fs.rmSync(workHint, { recursive: true, force: true });
+  }
+});
+
+test('action run does not write a clean summary in drift mode without a database URL', () => {
+  const migrations = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-drift-nodb-'));
+  fs.writeFileSync(path.join(migrations, '20260101000000_ok.sql'), 'CREATE TABLE public.t (id int);\n', 'utf8');
+  const run = runFailingAction({
+    migrationsDir: migrations,
+    mode: 'drift',
+    staleSarif: true,
+    clearDbUrl: true,
+  });
+  try {
+    assertCouldNotCheck(run);
+  } finally {
+    fs.rmSync(run.work, { recursive: true, force: true });
+    fs.rmSync(migrations, { recursive: true, force: true });
   }
 });
 
