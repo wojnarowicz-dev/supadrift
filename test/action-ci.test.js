@@ -12,7 +12,7 @@ const ACTION = path.join(ROOT, 'action.yml');
 const BIN = path.join(ROOT, 'bin', 'supadrift.js');
 
 function readAction() {
-  return fs.readFileSync(ACTION, 'utf8');
+  return fs.readFileSync(ACTION, 'utf8').replace(/\r\n/g, '\n');
 }
 
 function extractRunBlocks(yml) {

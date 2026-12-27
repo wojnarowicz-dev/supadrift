@@ -16,7 +16,7 @@ function makeTempDir(prefix) {
 }
 
 function extractActionRunScript() {
-  const yml = fs.readFileSync(ACTION, 'utf8');
+  const yml = fs.readFileSync(ACTION, 'utf8').replace(/\r\n/g, '\n');
   const marker = 'id: run';
   const idx = yml.indexOf(marker);
   assert.ok(idx !== -1, 'action.yml must contain the run step');
