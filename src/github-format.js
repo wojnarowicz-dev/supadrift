@@ -137,8 +137,9 @@ function markdownSummary(doc) {
     );
   }
   if (results.length > SUMMARY_ROW_CAP) {
+    const extra = results.length - SUMMARY_ROW_CAP;
     rows.push('');
-    rows.push('...and ' + (results.length - SUMMARY_ROW_CAP) + ' more findings');
+    rows.push('...and ' + extra + ' more finding' + (extra === 1 ? '' : 's'));
   }
   rows.push('');
   return rows.join('\n');
@@ -155,7 +156,7 @@ function couldNotCheckSummary(exitCode) {
 
 function writeActionReport(opts) {
   const sarifPath = opts.sarifPath;
-  const format = opts.format || 'sarif';
+  const format = String(opts.format || 'sarif').toLowerCase();
   const annotations = opts.annotations !== 'false';
   const summaryPath = opts.stepSummary || process.env.GITHUB_STEP_SUMMARY;
   const exitCode = opts.exitCode != null && opts.exitCode !== ''
@@ -177,7 +178,7 @@ function writeActionReport(opts) {
     process.stdout.write(redact(humanSummary(doc)));
   }
 
-  if (annotations && format !== 'github') {
+  if (annotations && format !== 'github' && format !== 'json') {
     process.stdout.write(redact(formatGithubOutput(findingsFromSarif(doc))));
   }
 

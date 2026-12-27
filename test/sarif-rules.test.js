@@ -10,6 +10,7 @@ const addFormats = require('ajv-formats');
 
 const { RULES } = require('../src/rules');
 const { RLS_RULES, auditRlsMigrations, buildRlsSarif } = require('../src/rls-audit');
+const { helpUriForRule } = require('../src/rule-meta');
 const { buildSarif } = require('../src/sarif');
 const { buildExpected } = require('../src/expected');
 const { introspect } = require('../src/introspect');
@@ -50,6 +51,31 @@ function sarifRuleFromCatalog(rule) {
     defaultConfiguration: { level: rule.defaultLevel || 'note' },
   };
 }
+
+function helpAnchorFromUri(helpUri) {
+  const hash = String(helpUri).lastIndexOf('#');
+  return hash === -1 ? '' : String(helpUri).slice(hash + 1);
+}
+
+test('every catalog helpUri ends with a docs/reference.md rule anchor', () => {
+  const reference = fs.readFileSync(path.join(__dirname, '..', 'docs', 'reference.md'), 'utf8');
+  const rules = RULES.concat(RLS_RULES);
+  assert.ok(rules.length > 0);
+  for (const rule of rules) {
+    assert.match(rule.helpUri, /#rule-[a-z0-9-]+$/, rule.id + ' helpUri must end with #<anchor>');
+    const anchor = helpAnchorFromUri(rule.helpUri);
+    assert.match(
+      reference,
+      new RegExp('<a id="' + anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '"></a>'),
+      rule.id + ' anchor ' + anchor + ' must exist in docs/reference.md'
+    );
+  }
+  assert.equal(
+    helpUriForRule('supadrift/rls-audit/public'),
+    'https://github.com/wojnarowicz-dev/supadrift/blob/main/docs/reference.md#rule-rls-audit'
+  );
+  assert.match(reference, /<a id="rule-rls-audit"><\/a>/);
+});
 
 test('every drift catalog rule carries SARIF helpUri, help, and GitHub properties', () => {
   assert.ok(RULES.length > 0);

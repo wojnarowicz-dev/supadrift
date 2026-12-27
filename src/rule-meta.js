@@ -2,6 +2,18 @@
 
 const HELP_URI = 'https://github.com/wojnarowicz-dev/supadrift/blob/main/docs/reference.md';
 
+function helpAnchorForRule(ruleId) {
+  const id = String(ruleId || '');
+  if (id === 'supadrift/rls-audit' || id.startsWith('supadrift/rls-audit/')) {
+    return 'rule-rls-audit';
+  }
+  return 'rule-' + id.replace(/^supadrift\//, '');
+}
+
+function helpUriForRule(ruleId) {
+  return HELP_URI + '#' + helpAnchorForRule(ruleId);
+}
+
 const DRIFT_META = {
   'supadrift/function-grant-drift': { severity: '7.5', tags: ['security', 'supabase', 'drift', 'grant'] },
   'supadrift/function-attribute-drift': { severity: '7.0', tags: ['security', 'supabase', 'drift', 'function'] },
@@ -88,7 +100,7 @@ function enrichRule(rule, table) {
   return Object.assign({}, rule, {
     shortEn: ENGLISH_SHORT[rule.id] || rule.shortEn || rule.short,
     fullEn: text,
-    helpUri: HELP_URI,
+    helpUri: helpUriForRule(rule.id),
     help: {
       text,
       markdown: text,
@@ -121,6 +133,8 @@ function sarifReportingDescriptor(rule, defaultLevel, lang) {
 
 module.exports = {
   HELP_URI,
+  helpAnchorForRule,
+  helpUriForRule,
   DRIFT_META,
   RLS_META,
   enrichRule,

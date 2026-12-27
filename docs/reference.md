@@ -668,7 +668,7 @@ agreed with the migration and both were wrong. Drift there is **zero**, and the
 intent check still says `dead: in both`. That scenario is the first test in
 `test/intent.test.js` and runs without a database.
 
-All of it: `npm test` — 286 tests, no connection to anything.
+All of it: `npm test` — 295 tests, no connection to anything.
 
 ## The six triggers that were not in the mock
 
@@ -877,7 +877,7 @@ permissions:
       --hide-target \
       --no-fix
 
-- uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+- uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
   if: always() && hashFiles('supadrift.sarif') != ''
   with:
     sarif_file: supadrift.sarif
@@ -918,7 +918,74 @@ Every finding carries a `ruleId` such as
 `supadrift/security-definer-search-path`. **The same identifier appears in the
 text report**, in the   "FINDINGS BY RULE" section — both outputs are produced by a
   single function (`collectFindings()` in `src/sarif.js`), so they cannot drift apart. The
-full catalogue is in `src/rules.js`.
+full catalogue is in `src/rules.js`. SARIF `helpUri` values point at the matching
+anchor below.
+
+<a id="rule-function-attribute-drift"></a>
+- `supadrift/function-attribute-drift`
+
+<a id="rule-function-grant-drift"></a>
+- `supadrift/function-grant-drift`
+
+<a id="rule-function-missing-in-db"></a>
+- `supadrift/function-missing-in-db`
+
+<a id="rule-function-missing-in-migrations"></a>
+- `supadrift/function-missing-in-migrations`
+
+<a id="rule-function-unreachable"></a>
+- `supadrift/function-unreachable`
+
+<a id="rule-policy-drift"></a>
+- `supadrift/policy-drift`
+
+<a id="rule-policy-missing-in-db"></a>
+- `supadrift/policy-missing-in-db`
+
+<a id="rule-policy-missing-in-migrations"></a>
+- `supadrift/policy-missing-in-migrations`
+
+<a id="rule-rls-without-policy"></a>
+- `supadrift/rls-without-policy`
+
+<a id="rule-security-definer-search-path"></a>
+- `supadrift/security-definer-search-path`
+
+<a id="rule-table-grant-drift"></a>
+- `supadrift/table-grant-drift`
+
+<a id="rule-table-missing-in-db"></a>
+- `supadrift/table-missing-in-db`
+
+<a id="rule-table-missing-in-migrations"></a>
+- `supadrift/table-missing-in-migrations`
+
+<a id="rule-table-rls-drift"></a>
+- `supadrift/table-rls-drift`
+
+<a id="rule-trigger-drift"></a>
+- `supadrift/trigger-drift`
+
+<a id="rule-trigger-missing-in-db"></a>
+- `supadrift/trigger-missing-in-db`
+
+<a id="rule-trigger-missing-in-migrations"></a>
+- `supadrift/trigger-missing-in-migrations`
+
+<a id="rule-rls-no-policies"></a>
+- `supadrift/rls-no-policies`
+
+<a id="rule-rls-not-enabled"></a>
+- `supadrift/rls-not-enabled`
+
+<a id="rule-rls-permissive-write"></a>
+- `supadrift/rls-permissive-write`
+
+<a id="rule-security-definer-missing-search-path"></a>
+- `supadrift/security-definer-missing-search-path`
+
+<a id="rule-rls-audit"></a>
+- `supadrift/rls-audit/<schemas>` — the offline RLS audit run id
 
 ### Paths and anchors
 
@@ -984,7 +1051,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - uses: wojnarowicz-dev/supadrift@main

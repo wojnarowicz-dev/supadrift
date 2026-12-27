@@ -7,6 +7,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+const { extractActionRunScript } = require('./helpers/action-script');
+
 const ROOT = path.join(__dirname, '..');
 const ACTION = path.join(ROOT, 'action.yml');
 const BIN = path.join(ROOT, 'bin', 'supadrift.js');
@@ -77,16 +79,15 @@ test('action.yml exposes annotations and SHA-pinned upload-sarif inputs', () => 
   assert.match(yml, /^\s+upload-sarif:/m);
   assert.match(
     yml,
-    /github\/codeql-action\/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea/
+    /github\/codeql-action\/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c/
   );
-  assert.match(yml, /# v4\.39\.4/);
+  assert.match(yml, /# v4\.39\.7/);
   assert.match(yml, /always\(\)\s*&&\s*inputs\.upload-sarif\s*==\s*'true'/);
   assert.match(yml, /steps\.sarif-present\.outputs\.exists\s*==\s*'true'/);
   assert.match(yml, /\[ -f "\$SARIF_PATH" \]/);
 });
 
 function runFailingAction(opts) {
-  const { extractActionRunScript } = require('./helpers/action-script');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-fail-'));
   const outputFile = path.join(work, 'github-output.txt');
   const summaryFile = path.join(work, 'step-summary.md');
@@ -209,7 +210,6 @@ test('offline rls mode runs without the pg package', () => {
 });
 
 test('action run writes a Markdown summary and a human stdout report instead of SARIF JSON', () => {
-  const { extractActionRunScript } = require('./helpers/action-script');
   const migrations = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-summary-mig-'));
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-summary-'));
   fs.writeFileSync(
@@ -262,8 +262,90 @@ test('action run writes a Markdown summary and a human stdout report instead of 
   }
 });
 
+function runFormattedAction(opts) {
+  const migrations = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-fmt-mig-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-fmt-'));
+  fs.writeFileSync(
+    path.join(migrations, '20260101000000_open.sql'),
+    'CREATE TABLE public.unprotected (id int primary key);\n',
+    'utf8'
+  );
+  const outputFile = path.join(work, 'github-output.txt');
+  const summaryFile = path.join(work, 'step-summary.md');
+  fs.writeFileSync(outputFile, '', 'utf8');
+  fs.writeFileSync(summaryFile, '', 'utf8');
+  const sarifFile = opts.sarifFile === '' ? '' : path.join(work, 'supadrift.sarif');
+  const r = spawnSync('bash', ['-c', extractActionRunScript()], {
+    encoding: 'utf8',
+    timeout: 30000,
+    cwd: work,
+    env: Object.assign({}, process.env, {
+      INPUT_PATH: migrations,
+      INPUT_MODE: 'rls',
+      INPUT_FORMAT: opts.format,
+      INPUT_SARIF_FILE: sarifFile,
+      INPUT_FAIL_ON_FINDINGS: 'false',
+      INPUT_SCHEMAS: 'public',
+      INPUT_ANNOTATIONS: 'true',
+      INPUT_UPLOAD_SARIF: opts.uploadSarif || 'false',
+      GITHUB_ACTION_PATH: ROOT,
+      GITHUB_OUTPUT: outputFile,
+      GITHUB_STEP_SUMMARY: summaryFile,
+      RUNNER_TEMP: work,
+      LANG: 'C',
+      LC_ALL: 'C',
+    }),
+  });
+  return { result: r, work, migrations, outputFile, sarifFile };
+}
+
+test('action format json and JSON print stdout that JSON.parse accepts', () => {
+  for (const format of ['json', 'JSON']) {
+    const run = runFormattedAction({ format });
+    try {
+      assert.equal(run.result.status, 0, 'stderr: ' + run.result.stderr + '\nstdout: ' + run.result.stdout);
+      const parsed = JSON.parse(run.result.stdout);
+      assert.equal(typeof parsed, 'object');
+      assert.doesNotMatch(run.result.stdout, /^::(error|warning|notice)/m);
+    } finally {
+      fs.rmSync(run.work, { recursive: true, force: true });
+      fs.rmSync(run.migrations, { recursive: true, force: true });
+    }
+  }
+});
+
+test('action format GITHUB prints one set of annotations, not two', () => {
+  const run = runFormattedAction({ format: 'GITHUB' });
+  try {
+    assert.equal(run.result.status, 0, 'stderr: ' + run.result.stderr + '\nstdout: ' + run.result.stdout);
+    const annotations = run.result.stdout.split('\n').filter((line) => /^::(error|warning|notice)/.test(line));
+    assert.ok(annotations.length > 0, 'expected annotations; stdout: ' + run.result.stdout);
+    const unique = new Set(annotations);
+    assert.equal(annotations.length, unique.size, 'duplicate annotations: ' + run.result.stdout);
+    const errorLines = annotations.filter((line) => line.startsWith('::error '));
+    assert.equal(errorLines.length, 1, 'expected one rls-not-enabled annotation; stdout: ' + run.result.stdout);
+  } finally {
+    fs.rmSync(run.work, { recursive: true, force: true });
+    fs.rmSync(run.migrations, { recursive: true, force: true });
+  }
+});
+
+test('action with empty sarif-file leaves the output empty and removes the temp SARIF', () => {
+  const run = runFormattedAction({ format: 'sarif', sarifFile: '' });
+  try {
+    assert.equal(run.result.status, 0, 'stderr: ' + run.result.stderr + '\nstdout: ' + run.result.stdout);
+    const output = fs.readFileSync(run.outputFile, 'utf8');
+    assert.match(output, /findings_count=[1-9]/);
+    assert.match(output, /^sarif_file=$/m);
+    const leftovers = fs.readdirSync(run.work).filter((name) => /sarif/i.test(name));
+    assert.deepEqual(leftovers, [], 'temp SARIF must be removed when sarif-file is empty: ' + leftovers.join(', '));
+  } finally {
+    fs.rmSync(run.work, { recursive: true, force: true });
+    fs.rmSync(run.migrations, { recursive: true, force: true });
+  }
+});
+
 test('action run writes a clean pass summary when there are 0 findings', () => {
-  const { extractActionRunScript } = require('./helpers/action-script');
   const migrations = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-clean-mig-'));
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-action-clean-'));
   fs.writeFileSync(
