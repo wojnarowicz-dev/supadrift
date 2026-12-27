@@ -70,7 +70,7 @@ jobs:
         # `always()` on purpose: if supadrift failed AFTER writing the file, what it
         # managed to find is still worth seeing.
         if: always() && hashFiles('supadrift.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: supadrift.sarif
           category: supadrift

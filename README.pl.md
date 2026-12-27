@@ -867,7 +867,7 @@ permissions:
       --hide-target \
       --no-fix
 
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4
   if: always() && hashFiles('supadrift.sarif') != ''
   with:
     sarif_file: supadrift.sarif
