@@ -29,6 +29,30 @@ const RLS_META = {
   'supadrift/security-definer-missing-search-path': { severity: '8.5', tags: ['security', 'supabase', 'security-definer'] },
 };
 
+const ENGLISH_SHORT = {
+  'supadrift/function-grant-drift': 'EXECUTE grants on a function differ between the migrations and the database.',
+  'supadrift/function-attribute-drift': 'Function search_path or SECURITY DEFINER differs between the migrations and the database.',
+  'supadrift/function-missing-in-db': 'The function is in the migrations and missing from the database.',
+  'supadrift/function-missing-in-migrations': 'The function is in the database and missing from every migration.',
+  'supadrift/function-unreachable': 'After REVOKE, no EXECUTE grant remains, so only the owner can call the function.',
+  'supadrift/security-definer-search-path': 'A SECURITY DEFINER function does not pin pg_temp last on search_path.',
+  'supadrift/table-rls-drift': 'ROW LEVEL SECURITY or FORCE differs between the migrations and the database.',
+  'supadrift/table-missing-in-db': 'The table is in the migrations and missing from the database.',
+  'supadrift/table-missing-in-migrations': 'The table is in the database and missing from every migration.',
+  'supadrift/table-grant-drift': 'Table or column grants differ between the migrations and the database.',
+  'supadrift/rls-without-policy': 'RLS is enabled with zero policies, so only BYPASSRLS roles can access the table.',
+  'supadrift/policy-drift': 'The policy differs between the migrations and the database.',
+  'supadrift/policy-missing-in-db': 'The policy is in the migrations and missing from the database.',
+  'supadrift/policy-missing-in-migrations': 'The policy is in the database and missing from every migration.',
+  'supadrift/trigger-drift': 'The trigger differs between the migrations and the database.',
+  'supadrift/trigger-missing-in-db': 'The trigger is in the migrations and missing from the database.',
+  'supadrift/trigger-missing-in-migrations': 'The trigger is in the database and missing from every migration.',
+  'supadrift/rls-not-enabled': 'Table created without enabling Row Level Security (RLS).',
+  'supadrift/rls-no-policies': 'Table has RLS enabled but defines zero RLS policies.',
+  'supadrift/rls-permissive-write': 'Overly permissive RLS policy allows unrestricted writes (USING (true) or WITH CHECK (true)).',
+  'supadrift/security-definer-missing-search-path': 'A SECURITY DEFINER function has no explicit SET search_path.',
+};
+
 const ENGLISH_HELP = {
   'supadrift/function-grant-drift': 'EXECUTE grants on a function differ between the migrations and the database. PostgreSQL grants EXECUTE to public when a function is created, so a missing half of a revoke/grant pair changes who can call it.',
   'supadrift/function-attribute-drift': 'The function definition differs in SECURITY DEFINER or search_path. The usual cause is an undeployed migration or a CREATE OR REPLACE that overwrote the setting.',
@@ -62,6 +86,8 @@ function enrichRule(rule, table) {
   if (!meta) throw new Error('missing SARIF metadata for ' + rule.id);
   const text = englishHelp(rule);
   return Object.assign({}, rule, {
+    shortEn: ENGLISH_SHORT[rule.id] || rule.shortEn || rule.short,
+    fullEn: text,
     helpUri: HELP_URI,
     help: {
       text,
@@ -79,12 +105,13 @@ function enrichRules(rules, table) {
   return rules.map((rule) => enrichRule(rule, table));
 }
 
-function sarifReportingDescriptor(rule, defaultLevel) {
+function sarifReportingDescriptor(rule, defaultLevel, lang) {
+  const english = lang !== 'pl';
   return {
     id: rule.id,
     name: rule.name,
-    shortDescription: { text: rule.shortEn || rule.short },
-    fullDescription: { text: rule.fullEn || rule.full },
+    shortDescription: { text: english ? (rule.shortEn || rule.short) : rule.short },
+    fullDescription: { text: english ? (rule.fullEn || rule.full) : rule.full },
     helpUri: rule.helpUri,
     help: rule.help,
     defaultConfiguration: { level: defaultLevel },

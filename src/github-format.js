@@ -103,8 +103,16 @@ function humanSummary(doc) {
   return lines.join('\n') + '\n';
 }
 
+const SUMMARY_ROW_CAP = 50;
+
 function escapeCell(value) {
-  return String(value || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/`/g, '&#96;')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ');
 }
 
 function markdownSummary(doc) {
@@ -118,7 +126,8 @@ function markdownSummary(doc) {
     '| Rule | Severity | Location | Message |',
     '| --- | --- | --- | --- |',
   ];
-  for (const result of results) {
+  const visible = results.slice(0, SUMMARY_ROW_CAP);
+  for (const result of visible) {
     rows.push(
       '| ' + escapeCell(result.ruleId)
       + ' | ' + escapeCell(result.level || 'warning')
@@ -126,6 +135,10 @@ function markdownSummary(doc) {
       + ' | ' + escapeCell(result.message && result.message.text)
       + ' |'
     );
+  }
+  if (results.length > SUMMARY_ROW_CAP) {
+    rows.push('');
+    rows.push('...and ' + (results.length - SUMMARY_ROW_CAP) + ' more findings');
   }
   rows.push('');
   return rows.join('\n');
@@ -191,5 +204,6 @@ module.exports = {
   findingsFromSarif,
   humanSummary,
   markdownSummary,
+  escapeCell,
   writeActionReport,
 };

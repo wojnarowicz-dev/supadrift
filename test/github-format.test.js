@@ -15,6 +15,8 @@ const {
   formatGithubOutput,
   humanSummary,
   markdownSummary,
+  escapeCell,
+  writeActionReport,
 } = require('../src/github-format');
 
 function makeTempMigrations(files) {
@@ -151,7 +153,6 @@ test('CLI --format github escapes reserved characters in the message body', () =
 });
 
 test('writeActionReport does not treat a stale clean SARIF as success after exit 2', () => {
-  const { writeActionReport } = require('../src/github-format');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-stale-report-'));
   const summaryFile = path.join(work, 'step-summary.md');
   const sarifPath = path.join(work, 'stale.sarif');
@@ -187,7 +188,6 @@ test('writeActionReport does not treat a stale clean SARIF as success after exit
 });
 
 test('writeActionReport does not call a missing SARIF file a clean pass', () => {
-  const { writeActionReport } = require('../src/github-format');
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-missing-sarif-'));
   const summaryFile = path.join(work, 'step-summary.md');
   fs.writeFileSync(summaryFile, '', 'utf8');
@@ -217,6 +217,37 @@ test('writeActionReport does not call a missing SARIF file a clean pass', () => 
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
+});
+
+test('escapeCell neutralizes HTML, backticks, and table pipes', () => {
+  const escaped = escapeCell('notes|<script>`x`');
+  assert.equal(escaped.includes('<'), false);
+  assert.equal(escaped.includes('>'), false);
+  assert.equal(escaped.includes('`'), false);
+  assert.match(escaped, /\\\|/);
+  assert.match(escaped, /&lt;script&gt;/);
+});
+
+test('markdownSummary caps the findings table at 50 rows', () => {
+  const results = [];
+  for (let i = 1; i <= 53; i++) {
+    results.push({
+      ruleId: 'supadrift/rls-not-enabled',
+      level: 'error',
+      message: { text: 'Finding ' + i },
+      locations: [{
+        physicalLocation: {
+          artifactLocation: { uri: 'm' + i + '.sql' },
+          region: { startLine: 1 },
+        },
+      }],
+    });
+  }
+  const md = markdownSummary({ runs: [{ results }] });
+  const dataRows = md.split('\n').filter((line) => line.startsWith('| supadrift/'));
+  assert.equal(dataRows.length, 50);
+  assert.match(md, /\.\.\.and 3 more findings/);
+  assert.doesNotMatch(md, /Finding 51/);
 });
 
 test('CLI --help documents --format github', () => {

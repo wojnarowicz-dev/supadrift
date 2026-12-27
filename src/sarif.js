@@ -40,6 +40,45 @@ function plural(n, jeden, kilka, wiele) {
   return n + ' ' + (t >= 2 && t <= 4 && !(h >= 12 && h <= 14) ? kilka : wiele);
 }
 
+function tr(lang, en, pl) {
+  return lang === 'pl' ? pl : en;
+}
+
+const TOKEN = {
+  'brak-w-bazie': { en: 'missing in the database', pl: 'brak-w-bazie' },
+  'brak-w-migracji': { en: 'missing in the migrations', pl: 'brak-w-migracji' },
+  'inna-opcja-nadawania': { en: 'different grant option', pl: 'inna-opcja-nadawania' },
+  'w obu': { en: 'in both', pl: 'w obu' },
+  'w migracjach': { en: 'in migrations', pl: 'w migracjach' },
+  'w bazie': { en: 'in the database', pl: 'w bazie' },
+  polecenie: { en: 'command', pl: 'polecenie' },
+  rodzaj: { en: 'kind', pl: 'rodzaj' },
+  zdarzenia: { en: 'events', pl: 'zdarzenia' },
+  stan: { en: 'state', pl: 'stan' },
+  funkcja: { en: 'function', pl: 'funkcja' },
+  moment: { en: 'timing', pl: 'moment' },
+  poziom: { en: 'level', pl: 'poziom' },
+  zdarzenie: { en: 'event', pl: 'zdarzenie' },
+  jest: { en: 'present', pl: 'jest' },
+  brak: { en: 'absent', pl: 'brak' },
+  wlaczony: { en: 'enabled', pl: 'wlaczony' },
+  WYLACZONY: { en: 'DISABLED', pl: 'WYLACZONY' },
+  'tylko replika': { en: 'replica only', pl: 'tylko replika' },
+  zawsze: { en: 'always', pl: 'zawsze' },
+  'WHEN — tresc': { en: 'WHEN — body', pl: 'WHEN — tresc' },
+  'USING — tresc': { en: 'USING — body', pl: 'USING — tresc' },
+  'WITH CHECK — tresc': { en: 'WITH CHECK — body', pl: 'WITH CHECK — tresc' },
+  'brak-search-path': { en: 'no-search-path', pl: 'brak-search-path' },
+  'bez-pg_temp': { en: 'missing-pg_temp', pl: 'bez-pg_temp' },
+  'pg_temp-nie-na-koncu': { en: 'pg_temp-not-last', pl: 'pg_temp-nie-na-koncu' },
+};
+
+function show(lang, value) {
+  const token = TOKEN[value];
+  if (!token) return value;
+  return lang === 'pl' ? token.pl : token.en;
+}
+
 /** The last place in the migrations that touched this object. */
 function fromTouched(touched) {
   if (!touched || !touched.length) return null;
@@ -51,7 +90,8 @@ function fromTouched(touched) {
  * Collects every finding into one flat list.
  * `file` may be null — then the anchor lands on the newest migration.
  */
-function collectFindings(ctx) {
+function collectFindings(ctx, lang) {
+  const language = lang === 'pl' ? 'pl' : 'en';
   const w = [];
   const counts = {
     funkcji: ctx.expectedInfo.functions.size,
@@ -59,7 +99,9 @@ function collectFindings(ctx) {
     polityk: ctx.expectedInfo.policies.size,
     wyzwalaczy: ctx.expectedInfo.triggers.size,
   };
-  const population = (n, jeden, kilka, wiele) => '  (sprawdzono ' + plural(n, jeden, kilka, wiele) + ')';
+  const population = (n, jeden, kilka, wiele, enOne, enMany) => language === 'pl'
+    ? '  (sprawdzono ' + plural(n, jeden, kilka, wiele) + ')'
+    : '  (checked ' + n + ' ' + (n === 1 ? enOne : enMany) + ')';
 
   const add = (ruleId, key, msg, loc) => {
     w.push({ ruleId, key, message: msg, file: loc ? loc.file : null, line: loc ? loc.line : 1 });
@@ -70,40 +112,58 @@ function collectFindings(ctx) {
     const loc = fromTouched(d.touched) || (d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null);
     for (const r of d.roles) {
       const co = r.kind === 'brak-w-bazie'
-        ? 'migracje nadaja EXECUTE roli ' + r.role + ', w bazie tego nadania nie ma'
+        ? tr(language,
+          'migrations grant EXECUTE to role ' + r.role + ', the database does not have that grant',
+          'migracje nadaja EXECUTE roli ' + r.role + ', w bazie tego nadania nie ma')
         : r.kind === 'brak-w-migracji'
-          ? 'baza ma EXECUTE dla roli ' + r.role + ', w migracjach tego nadania nie ma'
-          : 'rola ' + r.role + ' rozni sie opcja WITH GRANT OPTION';
+          ? tr(language,
+            'the database has EXECUTE for role ' + r.role + ', the migrations do not have that grant',
+            'baza ma EXECUTE dla roli ' + r.role + ', w migracjach tego nadania nie ma')
+          : tr(language,
+            'role ' + r.role + ' differs in the WITH GRANT OPTION',
+            'rola ' + r.role + ' rozni sie opcja WITH GRANT OPTION');
       add('supadrift/function-grant-drift', d.key + '|' + r.role,
-        d.text + ' — ' + co + '.' + population(counts.funkcji, 'funkcje', 'funkcje', 'funkcji'), loc);
+        d.text + ' — ' + co + '.' + population(counts.funkcji, 'funkcje', 'funkcje', 'funkcji', 'function', 'functions'), loc);
     }
     for (const a of d.attrs || []) {
       add('supadrift/function-attribute-drift', d.key + '|' + a.what,
-        d.text + ' — ' + a.what + ': migracje "' + a.inMigrations + '", baza "' + a.inDb + '".', loc);
+        d.text + ' — ' + a.what + ': '
+        + tr(language, 'migrations', 'migracje') + ' "' + a.inMigrations + '", '
+        + tr(language, 'database', 'baza') + ' "' + a.inDb + '".', loc);
     }
   }
   for (const d of ctx.result.onlyInMigrations) {
     add('supadrift/function-missing-in-db', d.key,
-      d.text + ' — jest w migracjach, nie ma jej w bazie.',
+      d.text + ' — ' + tr(language,
+        'present in the migrations, missing from the database.',
+        'jest w migracjach, nie ma jej w bazie.'),
       d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null);
   }
   for (const d of ctx.result.onlyInDb) {
     add('supadrift/function-missing-in-migrations', d.key,
-      d.text + ' — jest w bazie (wlasciciel ' + d.owner + '), nie ma jej w zadnej migracji.', null);
+      d.text + ' — ' + tr(language,
+        'present in the database (owner ' + d.owner + '), missing from every migration.',
+        'jest w bazie (wlasciciel ' + d.owner + '), nie ma jej w zadnej migracji.'), null);
   }
   for (const f of ctx.intent || []) {
     const loc = fromTouched(f.touched) || (f.declaredIn ? { file: f.declaredIn, line: f.declaredLine || 1 } : null);
     const hint = f.suggestion && !f.excusedByDefinerCaller
-      ? ' Brakujaca polowa pary najpewniej: grant execute on function ' + f.text
-        + ' to ' + f.suggestion.role + ';'
+      ? tr(language,
+        ' The missing half of the pair is most likely: grant execute on function ' + f.text
+          + ' to ' + f.suggestion.role + ';',
+        ' Brakujaca polowa pary najpewniej: grant execute on function ' + f.text
+          + ' to ' + f.suggestion.role + ';')
       : '';
     add('supadrift/function-unreachable', f.key,
-      f.text + ' — po revoke nie zostalo zadne nadanie EXECUTE (martwa: ' + f.where + ').'
+      f.text + ' — ' + tr(language,
+        'after revoke no EXECUTE grant remains (dead: ' + show(language, f.where) + ').',
+        'po revoke nie zostalo zadne nadanie EXECUTE (martwa: ' + f.where + ').')
       + hint, loc);
   }
   for (const f of ctx.secdef || []) {
     add('supadrift/security-definer-search-path', f.key,
-      f.text + ' — ' + f.kind + ' (' + f.where + '). Poprawka: alter function '
+      f.text + ' — ' + show(language, f.kind) + ' (' + show(language, f.where) + '). '
+      + tr(language, 'Fix: alter function ', 'Poprawka: alter function ')
       + f.text + ' set search_path = ' + f.suggestion.values.join(', ') + ';',
       f.declaredIn ? { file: f.declaredIn, line: f.declaredLine || 1 } : null);
   }
@@ -115,40 +175,55 @@ function collectFindings(ctx) {
       for (const f of d.flags) {
         const flagLabel = f.flag === 'rls' ? 'ROW LEVEL SECURITY' : 'FORCE ROW LEVEL SECURITY';
         add('supadrift/table-rls-drift', d.key + '|' + f.flag,
-          d.text + ' — ' + flagLabel + ': migracje ' + (f.inMigrations ? 'wlaczone' : 'wylaczone')
-          + ', baza ' + (f.inDb ? 'wlaczone' : 'wylaczone') + '.'
-          + population(counts.tabel, 'tabele', 'tabele', 'tabel'), loc);
+          d.text + ' — ' + flagLabel + ': '
+          + tr(language, 'migrations ', 'migracje ')
+          + (f.inMigrations ? tr(language, 'enabled', 'wlaczone') : tr(language, 'disabled', 'wylaczone'))
+          + tr(language, ', database ', ', baza ')
+          + (f.inDb ? tr(language, 'enabled', 'wlaczone') : tr(language, 'disabled', 'wylaczone')) + '.'
+          + population(counts.tabel, 'tabele', 'tabele', 'tabel', 'table', 'tables'), loc);
       }
     }
     for (const d of ctx.tableResult.onlyInMigrations) {
       add('supadrift/table-missing-in-db', d.key,
-        d.text + ' — jest w migracjach, nie ma jej w bazie.',
+        d.text + ' — ' + tr(language,
+          'present in the migrations, missing from the database.',
+          'jest w migracjach, nie ma jej w bazie.'),
         d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null);
     }
     for (const d of ctx.tableResult.onlyInDb) {
       add('supadrift/table-missing-in-migrations', d.key,
-        d.text + ' — jest w bazie (RLS ' + (d.rls ? 'wlaczone' : 'WYLACZONE')
-        + '), nie ma jej w zadnej migracji.', null);
+        d.text + ' — ' + tr(language,
+          'present in the database (RLS ' + (d.rls ? 'enabled' : 'DISABLED')
+            + '), missing from every migration.',
+          'jest w bazie (RLS ' + (d.rls ? 'wlaczone' : 'WYLACZONE')
+            + '), nie ma jej w zadnej migracji.'), null);
     }
   }
   for (const d of ctx.tableGrants || []) {
     const loc = d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null;
     for (const r of d.roles) {
       add('supadrift/table-grant-drift', d.key + '|' + r.role,
-        d.text + ' — rola ' + r.role + ': migracje [' + r.inMigrations + '], baza ['
-        + r.inDb + '].', loc);
+        d.text + ' — ' + tr(language, 'role ', 'rola ') + r.role + ': '
+        + tr(language, 'migrations', 'migracje') + ' [' + r.inMigrations + '], '
+        + tr(language, 'database', 'baza') + ' [' + r.inDb + '].', loc);
     }
     for (const c of d.columns) {
       add('supadrift/table-grant-drift', d.key + '|' + c.column + '|' + c.role,
-        d.text + ', kolumna ' + c.column + ', rola ' + c.role
-        + ': migracje [' + c.inMigrations + '], baza [' + c.inDb + '].', loc);
+        d.text + ', ' + tr(language, 'column ', 'kolumna ') + c.column
+        + tr(language, ', role ', ', rola ') + c.role
+        + ': ' + tr(language, 'migrations', 'migracje') + ' [' + c.inMigrations + '], '
+        + tr(language, 'database', 'baza') + ' [' + c.inDb + '].', loc);
     }
   }
   for (const f of ctx.rlsIntent || []) {
     add('supadrift/rls-without-policy', f.key,
-      f.text + ' — RLS wlaczone przy zerze polityk (' + f.where + '); FORCE '
-      + (f.force ? 'wlaczone' : 'wylaczone') + '. Jesli tak ma byc, dopisz tabele '
-      + 'do allowNoPolicy w supadrift.json.',
+      f.text + ' — ' + tr(language,
+        'RLS enabled with zero policies (' + show(language, f.where) + '); FORCE '
+          + (f.force ? 'enabled' : 'disabled') + '. If that is intentional, add the table '
+          + 'to allowNoPolicy in supadrift.json.',
+        'RLS wlaczone przy zerze polityk (' + f.where + '); FORCE '
+          + (f.force ? 'wlaczone' : 'wylaczone') + '. Jesli tak ma byc, dopisz tabele '
+          + 'do allowNoPolicy w supadrift.json.'),
       f.declaredIn ? { file: f.declaredIn, line: f.declaredLine || 1 } : null);
   }
 
@@ -158,20 +233,29 @@ function collectFindings(ctx) {
       const loc = d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null;
       for (const f of d.diffs) {
         add('supadrift/policy-drift', d.key + '|' + f.what,
-          d.text + ' — ' + f.what + ': migracje "' + f.inMigrations + '", baza "' + f.inDb + '".'
-          + (f.soft ? ' Postgres przepisuje wyrazenia po swojemu, wiec ta roznica moze byc '
-            + 'tylko innym zapisem tego samego.' : '')
-          + population(counts.polityk, 'polityke', 'polityki', 'polityk'), loc);
+          d.text + ' — ' + show(language, f.what) + ': '
+          + tr(language, 'migrations', 'migracje') + ' "' + show(language, f.inMigrations) + '", '
+          + tr(language, 'database', 'baza') + ' "' + show(language, f.inDb) + '".'
+          + (f.soft ? tr(language,
+            ' Postgres rewrites expressions in its own form, so this difference may be only another spelling of the same thing.',
+            ' Postgres przepisuje wyrazenia po swojemu, wiec ta roznica moze byc tylko innym zapisem tego samego.') : '')
+          + population(counts.polityk, 'polityke', 'polityki', 'polityk', 'policy', 'policies'), loc);
       }
     }
     for (const d of ctx.policyResult.onlyInMigrations) {
       add('supadrift/policy-missing-in-db', d.key,
-        d.text + ' — ' + d.cmd + ' dla ' + d.roles.join(', ') + '; jest w migracjach, nie ma w bazie.',
+        d.text + ' — ' + d.cmd + tr(language, ' for ', ' dla ') + d.roles.join(', ')
+        + '; ' + tr(language,
+          'present in the migrations, missing from the database.',
+          'jest w migracjach, nie ma w bazie.'),
         d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null);
     }
     for (const d of ctx.policyResult.onlyInDb) {
       add('supadrift/policy-missing-in-migrations', d.key,
-        d.text + ' — ' + d.cmd + ' dla ' + d.roles.join(', ') + '; jest w bazie, nie ma w migracjach.',
+        d.text + ' — ' + d.cmd + tr(language, ' for ', ' dla ') + d.roles.join(', ')
+        + '; ' + tr(language,
+          'present in the database, missing from the migrations.',
+          'jest w bazie, nie ma w migracjach.'),
         null);
     }
   }
@@ -183,19 +267,24 @@ function collectFindings(ctx) {
       const loc = d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null;
       for (const f of d.diffs) {
         add('supadrift/trigger-drift', d.key + '|' + f.what,
-          d.text + ' — ' + f.what + ': migracje "' + f.inMigrations + '", baza "' + f.inDb + '".'
-          + population(counts.wyzwalaczy, 'wyzwalacz', 'wyzwalacze', 'wyzwalaczy'), loc);
+          d.text + ' — ' + show(language, f.what) + ': '
+          + tr(language, 'migrations', 'migracje') + ' "' + show(language, f.inMigrations) + '", '
+          + tr(language, 'database', 'baza') + ' "' + show(language, f.inDb) + '".'
+          + population(counts.wyzwalaczy, 'wyzwalacz', 'wyzwalacze', 'wyzwalaczy', 'trigger', 'triggers'), loc);
       }
     }
     for (const d of res.onlyInMigrations) {
       add('supadrift/trigger-missing-in-db', d.key,
-        d.text + ' — jest w migracjach, nie ma go w bazie; funkcja istnieje, ale nic jej nie wola.',
+        d.text + ' — ' + tr(language,
+          'present in the migrations, missing from the database; the function exists, but nothing calls it.',
+          'jest w migracjach, nie ma go w bazie; funkcja istnieje, ale nic jej nie wola.'),
         d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null);
     }
     for (const d of res.onlyInDb) {
       add('supadrift/trigger-missing-in-migrations', d.key,
-        d.text + ' [' + d.kind + '] — jest w bazie, nie ma go w zadnej migracji; '
-        + 'swieze srodowisko go nie dostanie.', null);
+        d.text + ' [' + show(language, d.kind) + '] — ' + tr(language,
+          'present in the database, missing from every migration; a fresh environment will not get it.',
+          'jest w bazie, nie ma go w zadnej migracji; swieze srodowisko go nie dostanie.'), null);
     }
   }
 
@@ -219,7 +308,7 @@ function fingerprintOf(ruleId, key) {
 function buildSarif(ctx, opts) {
   const { t } = require('./lang');
   const lang = opts.lang === 'pl' ? 'pl' : 'en';
-  const found = collectFindings(ctx);
+  const found = collectFindings(ctx, lang);
   const warnings = [];
 
   // fallbackFile anchor: newest migration, line 1.
@@ -248,8 +337,9 @@ function buildSarif(ctx, opts) {
     const withoutFile = !z.file;
     const file = z.file || fallbackFile;
     const tekst = withoutFile
-      ? z.message + ' Ten obiekt nie ma pliku zrodlowego w migracjach — kotwica '
-        + 'wskazuje najnowsza migracje w zestawie, a nie miejsce bledu.'
+      ? z.message + tr(lang,
+        ' This object has no source file in the migrations — the anchor points at the newest migration in the set, not at the error location.',
+        ' Ten obiekt nie ma pliku zrodlowego w migracjach — kotwica wskazuje najnowsza migracje w zestawie, a nie miejsce bledu.')
       : z.message;
 
     const wynik = {
@@ -279,7 +369,7 @@ function buildSarif(ctx, opts) {
           name: 'supadrift',
           version: opts.version,
           informationUri: 'https://github.com/wojnarowicz-dev/supadrift',
-          rules: usedRules.map((r) => sarifReportingDescriptor(r, POZIOM)),
+          rules: usedRules.map((r) => sarifReportingDescriptor(r, POZIOM, lang)),
         },
       },
       automationDetails: { id: 'supadrift/' + (ctx.options.schemas || ['public']).join('+') },
