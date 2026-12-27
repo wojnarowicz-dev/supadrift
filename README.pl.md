@@ -659,7 +659,7 @@ zgodna i obie były w błędzie. Rozjazd wynosi tam **zero**, a kontrola zamiaru
 i tak mówi `martwa: w obu`. Ten scenariusz jest zapięty w
 `test/intent.test.js` jako pierwszy test i chodzi bez bazy.
 
-Wszystkie przebiegi: `npm test` — 243 testów, bez połączenia z czymkolwiek.
+Wszystkie przebiegi: `npm test` — 274 testów, bez połączenia z czymkolwiek.
 
 ## Sześć wyzwalaczy, których nie było w atrapie
 
@@ -829,9 +829,10 @@ o nią ani trochę trudniej.
 --fix <plik>            zapisz migrację naprawczą do pliku
 --no-fix                nie wypisuj migracji naprawczej na ekran
 --rls                   audyt offline RLS i SECURITY DEFINER w plikach SQL (bez bazy)
---format <text|json|sarif>  format wyjścia na stdout (domyślnie text)
+--format <text|json|sarif|github>  format wyjścia na stdout (domyślnie text)
 --mcp                   uruchom serwer MCP na stdio (także: supadrift mcp)
 --json                  wynik jako JSON
+--quiet                 pomiń zbędny tekst na stdout; kody wyjścia i formaty maszynowe zostają
 --env-file <plik>       skąd czytać .env (domyślnie ./.env)
 --lang <en|pl>          język pomocy i komunikatów CLI (domyślnie angielski)
 -h, --help

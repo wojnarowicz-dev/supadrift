@@ -1,0 +1,173 @@
+'use strict';
+
+// GitHub Actions workflow commands and CI summaries.
+// Escaping follows actions/toolkit: data escapes %, CR, LF; properties also
+// escape colon and comma so file paths cannot break the command parser.
+
+function toCommandValue(value) {
+  if (value === undefined || value === null) return '';
+  return String(value);
+}
+
+function escapeData(value) {
+  return toCommandValue(value)
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A');
+}
+
+function escapeProperty(value) {
+  return toCommandValue(value)
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A')
+    .replace(/:/g, '%3A')
+    .replace(/,/g, '%2C');
+}
+
+function commandForLevel(level) {
+  switch (level) {
+    case 'error':
+      return 'error';
+    case 'warning':
+      return 'warning';
+    case 'note':
+    case 'none':
+      return 'notice';
+    default:
+      return 'warning';
+  }
+}
+
+function formatGithubAnnotation(finding) {
+  const command = commandForLevel(finding.level);
+  const props = [];
+  if (finding.file) props.push('file=' + escapeProperty(finding.file));
+  if (finding.line) props.push('line=' + escapeProperty(String(finding.line)));
+  const prefix = props.length ? '::' + command + ' ' + props.join(',') + '::' : '::' + command + '::';
+  const body = '[' + finding.ruleId + '] ' + (finding.message || '');
+  return prefix + escapeData(body);
+}
+
+function formatGithubOutput(findings) {
+  if (!findings.length) return '';
+  return findings.map(formatGithubAnnotation).join('\n') + '\n';
+}
+
+function resultsOf(doc) {
+  return (doc && doc.runs && doc.runs[0] && doc.runs[0].results) ? doc.runs[0].results : [];
+}
+
+function locationOf(result) {
+  const loc = result.locations && result.locations[0] && result.locations[0].physicalLocation;
+  if (!loc) return '';
+  const uri = loc.artifactLocation && loc.artifactLocation.uri ? loc.artifactLocation.uri : '';
+  const line = loc.region && loc.region.startLine ? loc.region.startLine : 1;
+  return uri ? uri + ':' + line : '';
+}
+
+function findingsFromSarif(doc) {
+  return resultsOf(doc).map((result) => ({
+    ruleId: result.ruleId,
+    level: result.level || 'warning',
+    message: result.message && result.message.text ? result.message.text : '',
+    file: (() => {
+      const loc = result.locations && result.locations[0] && result.locations[0].physicalLocation;
+      return loc && loc.artifactLocation ? loc.artifactLocation.uri : '';
+    })(),
+    line: (() => {
+      const loc = result.locations && result.locations[0] && result.locations[0].physicalLocation;
+      return loc && loc.region && loc.region.startLine ? loc.region.startLine : 1;
+    })(),
+  }));
+}
+
+function humanSummary(doc) {
+  const results = resultsOf(doc);
+  if (results.length === 0) {
+    return 'supadrift: 0 findings (clean pass)\n';
+  }
+  const lines = ['supadrift: ' + results.length + ' finding' + (results.length === 1 ? '' : 's')];
+  for (const result of results) {
+    const loc = locationOf(result);
+    lines.push(
+      '[' + (result.level || 'warning') + '] [' + result.ruleId + ']'
+      + (loc ? ' ' + loc : '')
+      + ' '
+      + ((result.message && result.message.text) || '')
+    );
+  }
+  return lines.join('\n') + '\n';
+}
+
+function escapeCell(value) {
+  return String(value || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+}
+
+function markdownSummary(doc) {
+  const results = resultsOf(doc);
+  if (results.length === 0) {
+    return '## supadrift\n\nClean pass: 0 findings.\n';
+  }
+  const rows = [
+    '## supadrift',
+    '',
+    '| Rule | Severity | Location | Message |',
+    '| --- | --- | --- | --- |',
+  ];
+  for (const result of results) {
+    rows.push(
+      '| ' + escapeCell(result.ruleId)
+      + ' | ' + escapeCell(result.level || 'warning')
+      + ' | ' + escapeCell(locationOf(result))
+      + ' | ' + escapeCell(result.message && result.message.text)
+      + ' |'
+    );
+  }
+  rows.push('');
+  return rows.join('\n');
+}
+
+function writeActionReport(opts) {
+  const fs = require('fs');
+  const sarifPath = opts.sarifPath;
+  const format = opts.format || 'sarif';
+  const annotations = opts.annotations !== 'false';
+  let doc = { runs: [{ results: [] }] };
+  if (sarifPath && fs.existsSync(sarifPath)) {
+    doc = JSON.parse(fs.readFileSync(sarifPath, 'utf8'));
+  }
+
+  if (format === 'sarif') {
+    process.stdout.write(humanSummary(doc));
+  }
+
+  if (annotations && format !== 'github') {
+    process.stdout.write(formatGithubOutput(findingsFromSarif(doc)));
+  }
+
+  const summaryPath = opts.stepSummary || process.env.GITHUB_STEP_SUMMARY;
+  if (summaryPath) {
+    fs.appendFileSync(summaryPath, markdownSummary(doc), 'utf8');
+  }
+}
+
+if (require.main === module) {
+  writeActionReport({
+    sarifPath: process.env.SARIF_PATH,
+    format: process.env.INPUT_FORMAT || 'sarif',
+    annotations: process.env.INPUT_ANNOTATIONS || 'true',
+    stepSummary: process.env.GITHUB_STEP_SUMMARY,
+  });
+}
+
+module.exports = {
+  escapeData,
+  escapeProperty,
+  formatGithubAnnotation,
+  formatGithubOutput,
+  findingsFromSarif,
+  humanSummary,
+  markdownSummary,
+  writeActionReport,
+};

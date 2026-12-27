@@ -26,6 +26,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { RULES, rule } = require('./rules');
 const { total } = require('./compare');
+const { sarifReportingDescriptor } = require('./rule-meta');
 
 const SCHEMA = 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json';
 
@@ -278,13 +279,7 @@ function buildSarif(ctx, opts) {
           name: 'supadrift',
           version: opts.version,
           informationUri: 'https://github.com/wojnarowicz-dev/supadrift',
-          rules: usedRules.map((r) => ({
-            id: r.id,
-            name: r.name,
-            shortDescription: { text: r.short },
-            fullDescription: { text: r.full },
-            defaultConfiguration: { level: POZIOM },
-          })),
+          rules: usedRules.map((r) => sarifReportingDescriptor(r, POZIOM)),
         },
       },
       automationDetails: { id: 'supadrift/' + (ctx.options.schemas || ['public']).join('+') },

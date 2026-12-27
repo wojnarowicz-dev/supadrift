@@ -29,7 +29,9 @@ function extractActionRunScript() {
     if (line.startsWith('  ') && !line.startsWith('        ') && line.trim() !== '') break;
     body.push(line.startsWith('        ') ? line.slice(8) : line);
   }
-  return body.join('\n').replace(/\$\{\{\s*github\.action_path\s*\}\}/g, ROOT);
+  return body.join('\n')
+    .replace(/\$\{\{\s*github\.action_path\s*\}\}/g, ROOT)
+    .replace(/\$GITHUB_ACTION_PATH/g, ROOT);
 }
 
 function writeFakeSupabase(dir) {
@@ -79,6 +81,9 @@ function runAction(opts) {
     INPUT_SARIF_FILE: sarifFile,
     INPUT_FAIL_ON_FINDINGS: opts.failOnFindings,
     INPUT_SCHEMAS: 'public',
+    INPUT_ANNOTATIONS: 'true',
+    INPUT_UPLOAD_SARIF: 'false',
+    GITHUB_ACTION_PATH: ROOT,
     GITHUB_OUTPUT: outputFile,
     RUNNER_TEMP: work,
     LANG: 'C',
@@ -220,6 +225,8 @@ test('GitHub Action fail-on-findings still fails drift mode when sarif-file is e
         INPUT_SARIF_FILE: '',
         INPUT_FAIL_ON_FINDINGS: 'true',
         INPUT_SCHEMAS: 'public',
+        INPUT_ANNOTATIONS: 'false',
+        GITHUB_ACTION_PATH: ROOT,
         GITHUB_OUTPUT: outputFile,
         RUNNER_TEMP: work,
         SUPADRIFT_SUPABASE_BIN: fake,

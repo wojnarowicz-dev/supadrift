@@ -1,0 +1,157 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const BIN = path.join(__dirname, '..', 'bin', 'supadrift.js');
+const {
+  escapeData,
+  escapeProperty,
+  formatGithubAnnotation,
+  formatGithubOutput,
+  humanSummary,
+  markdownSummary,
+} = require('../src/github-format');
+
+function makeTempMigrations(files) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-github-'));
+  for (const [name, content] of Object.entries(files)) {
+    fs.writeFileSync(path.join(dir, name), content, 'utf8');
+  }
+  return dir;
+}
+
+test('escapeData encodes percent, CR, and LF and leaves colon and comma', () => {
+  assert.equal(escapeData('100% done'), '100%25 done');
+  assert.equal(escapeData('a\rb'), 'a%0Db');
+  assert.equal(escapeData('a\nb'), 'a%0Ab');
+  assert.equal(escapeData('keep: comma, here'), 'keep: comma, here');
+});
+
+test('escapeProperty encodes percent, CR, LF, colon, and comma', () => {
+  assert.equal(escapeProperty('a:b,c%d\re\nf'), 'a%3Ab%2Cc%25d%0De%0Af');
+});
+
+test('formatGithubAnnotation emits error and warning workflow commands', () => {
+  const errorLine = formatGithubAnnotation({
+    level: 'error',
+    file: 'supabase/migrations/0001.sql',
+    line: 4,
+    ruleId: 'supadrift/rls-not-enabled',
+    message: 'Table created without RLS.',
+  });
+  assert.equal(
+    errorLine,
+    '::error file=supabase/migrations/0001.sql,line=4::[supadrift/rls-not-enabled] Table created without RLS.'
+  );
+
+  const warningLine = formatGithubAnnotation({
+    level: 'warning',
+    file: 'notes.sql',
+    line: 2,
+    ruleId: 'supadrift/rls-no-policies',
+    message: 'RLS enabled with zero policies.',
+  });
+  assert.equal(
+    warningLine,
+    '::warning file=notes.sql,line=2::[supadrift/rls-no-policies] RLS enabled with zero policies.'
+  );
+});
+
+test('formatGithubAnnotation maps note to notice and escapes reserved characters', () => {
+  const line = formatGithubAnnotation({
+    level: 'note',
+    file: 'dir/odd,name:file.sql',
+    line: 1,
+    ruleId: 'supadrift/function-grant-drift',
+    message: '100% mismatch\nsecond line',
+  });
+  assert.equal(
+    line,
+    '::notice file=dir/odd%2Cname%3Afile.sql,line=1::[supadrift/function-grant-drift] 100%25 mismatch%0Asecond line'
+  );
+});
+
+test('formatGithubOutput joins one command per finding', () => {
+  const out = formatGithubOutput([
+    { level: 'error', file: 'a.sql', line: 1, ruleId: 'supadrift/rls-not-enabled', message: 'open' },
+    { level: 'warning', file: 'b.sql', line: 3, ruleId: 'supadrift/rls-no-policies', message: 'locked' },
+  ]);
+  assert.equal(
+    out,
+    '::error file=a.sql,line=1::[supadrift/rls-not-enabled] open\n'
+    + '::warning file=b.sql,line=3::[supadrift/rls-no-policies] locked\n'
+  );
+});
+
+test('humanSummary and markdownSummary describe findings and a clean pass', () => {
+  const dirty = {
+    runs: [{
+      results: [{
+        ruleId: 'supadrift/rls-not-enabled',
+        level: 'error',
+        message: { text: 'Table created without RLS.' },
+        locations: [{
+          physicalLocation: {
+            artifactLocation: { uri: '0001.sql' },
+            region: { startLine: 1 },
+          },
+        }],
+      }],
+    }],
+  };
+  const human = humanSummary(dirty);
+  assert.match(human, /1 finding/);
+  assert.match(human, /supadrift\/rls-not-enabled/);
+  assert.doesNotMatch(human, /"\$schema"|\"version\": \"2.1.0\"/);
+
+  const md = markdownSummary(dirty);
+  assert.match(md, /\| Rule \| Severity \| Location \| Message \|/);
+  assert.match(md, /supadrift\/rls-not-enabled/);
+  assert.match(md, /0001\.sql:1/);
+  assert.match(md, /Table created without RLS/);
+
+  const clean = { runs: [{ results: [] }] };
+  assert.match(humanSummary(clean), /0 findings|clean|pass/i);
+  assert.match(markdownSummary(clean), /0 findings|clean|pass/i);
+  assert.doesNotMatch(markdownSummary(clean), /\| Rule \| Severity \| Location \| Message \|/);
+});
+
+test('CLI --format github prints workflow commands and keeps the RLS exit code', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_open.sql': 'CREATE TABLE public.unprotected (id int primary key);\n',
+  });
+  const r = spawnSync(process.execPath, [
+    BIN, '--rls', '--migrations', dir, '--sarif-base', dir, '--format', 'github',
+  ], { encoding: 'utf8', timeout: 15000 });
+
+  try {
+    assert.equal(r.status, 1, 'stderr: ' + r.stderr + '\nstdout: ' + r.stdout);
+    assert.match(r.stdout, /^::error file=20260101000000_open\.sql,line=1::\[supadrift\/rls-not-enabled\] /m);
+    assert.doesNotMatch(r.stdout, /"\$schema"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('CLI --format github escapes reserved characters in the message body', () => {
+  const line = formatGithubAnnotation({
+    level: 'error',
+    file: 'x.sql',
+    line: 1,
+    ruleId: 'supadrift/rls-permissive-write',
+    message: 'USING (true) is 100% open',
+  });
+  assert.match(line, /100%25 open/);
+  assert.doesNotMatch(line, /100% open/);
+});
+
+test('CLI --help documents --format github', () => {
+  const r = spawnSync(process.execPath, [BIN, '--help'], { encoding: 'utf8', timeout: 15000 });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /--format <text\|json\|sarif\|github>/);
+});

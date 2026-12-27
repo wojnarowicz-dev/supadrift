@@ -668,7 +668,7 @@ agreed with the migration and both were wrong. Drift there is **zero**, and the
 intent check still says `dead: in both`. That scenario is the first test in
 `test/intent.test.js` and runs without a database.
 
-All of it: `npm test` — 243 tests, no connection to anything.
+All of it: `npm test` — 274 tests, no connection to anything.
 
 ## The six triggers that were not in the mock
 
@@ -836,9 +836,10 @@ and it turns out to be no easier to avoid in the tooling that hunts it.
 --fix <file>            write the repair migration to a file
 --no-fix                do not print the repair migration
 --rls                   offline RLS & SECURITY DEFINER SQL audit (no DB required)
---format <text|json|sarif>  stdout output format (default: text)
+--format <text|json|sarif|github>  stdout output format (default: text)
 --mcp                   start MCP stdio server (alias: supadrift mcp)
 --json                  output as JSON
+--quiet                 suppress non-essential stdout; exit codes and machine formats stay
 --env-file <file>       where to read .env from (default ./.env)
 --lang <en|pl>          language of help, CLI messages, and the report (default English)
 -h, --help
@@ -876,7 +877,7 @@ permissions:
       --hide-target \
       --no-fix
 
-- uses: github/codeql-action/upload-sarif@v4
+- uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
   if: always() && hashFiles('supadrift.sarif') != ''
   with:
     sarif_file: supadrift.sarif
@@ -975,27 +976,18 @@ Run offline RLS and security policy audits on every pull request and upload SARI
 name: Supabase RLS Audit
 on: [pull_request]
 
-permissions:
-  contents: read
-  security-events: write
+permissions: {}
 
 jobs:
   supadrift:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: wojnarowicz-dev/supadrift@main
-        with:
-          path: supabase/migrations
-          mode: rls
-          format: sarif
-          sarif-file: supadrift.sarif
-          fail-on-findings: true
-      - uses: github/codeql-action/upload-sarif@v4
-        if: always()
-        with:
-          sarif_file: supadrift.sarif
-          category: supadrift
 ```
 
 You can also run the offline RLS audit locally with SARIF output:

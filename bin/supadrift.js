@@ -32,6 +32,7 @@ const { compareTableGrants } = require('../src/tablegrants');
 const { renderReport, renderFix } = require('../src/report');
 const { buildSarif } = require('../src/sarif');
 const { auditRlsMigrations, buildRlsSarif, renderRlsReport } = require('../src/rls-audit');
+const { findingsFromSarif, formatGithubOutput } = require('../src/github-format');
 const { startMcpServer } = require('../src/mcp');
 const { loadConfigFile } = require('../src/config');
 
@@ -69,6 +70,7 @@ function parseArgs(argv, lang) {
     help: false,
     lang: lang || 'en',
     version: false,
+    quiet: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -80,6 +82,7 @@ function parseArgs(argv, lang) {
     switch (a) {
       case '-h': case '--help': o.help = true; break;
       case '-v': case '--version': o.version = true; break;
+      case '-q': case '--quiet': o.quiet = true; break;
       case '--lang': {
         const got = readLangFlag(argv, i);
         if (!got || got.missing) throw exitError(t(lang, 'langNeedsValue'), 2);
@@ -115,8 +118,8 @@ function parseArgs(argv, lang) {
       case '--json': o.json = true; break;
       case '--format': {
         const fmt = need().toLowerCase();
-        if (fmt !== 'text' && fmt !== 'json' && fmt !== 'sarif') {
-          throw exitError('Invalid --format value (supported: text, json, sarif)', 2);
+        if (fmt !== 'text' && fmt !== 'json' && fmt !== 'sarif' && fmt !== 'github') {
+          throw exitError('Invalid --format value (supported: text, json, sarif, github)', 2);
         }
         o.format = fmt;
         if (fmt === 'json') o.json = true;
@@ -265,7 +268,7 @@ async function main() {
       allowNoPolicy: o.allowNoPolicy,
       allowSearchPath: o.allowSearchPath,
     });
-    const sarifBuilt = (o.format === 'sarif' || o.sarifFile)
+    const sarifBuilt = (o.format === 'sarif' || o.format === 'github' || o.sarifFile)
       ? buildRlsSarif(audit, {
         baseDir: path.resolve(o.sarifBase || process.cwd()),
         version: pkg.version,
@@ -280,9 +283,11 @@ async function main() {
 
     if (o.format === 'sarif' && sarifBuilt) {
       process.stdout.write(JSON.stringify(sarifBuilt.doc, null, 2) + '\n');
+    } else if (o.format === 'github' && sarifBuilt) {
+      process.stdout.write(formatGithubOutput(findingsFromSarif(sarifBuilt.doc)));
     } else if (o.format === 'json' || o.json) {
       process.stdout.write(JSON.stringify(audit, null, 2) + '\n');
-    } else {
+    } else if (!o.quiet) {
       process.stdout.write(renderRlsReport(audit) + '\n');
     }
     return audit.findings.length > 0 ? 1 : 0;
@@ -422,7 +427,7 @@ async function main() {
 
   const fixSql = renderFix(ctx);
 
-  if (o.format === 'sarif') {
+  if (o.format === 'sarif' || o.format === 'github') {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
     const { doc, warnings } = buildSarif(ctx, {
       baseDir: path.resolve(o.sarifBase || process.cwd()),
@@ -431,7 +436,11 @@ async function main() {
       lang,
     });
     const sarifJson = secrets.redact(JSON.stringify(doc, null, 2)) + '\n';
-    process.stdout.write(sarifJson);
+    if (o.format === 'github') {
+      process.stdout.write(formatGithubOutput(findingsFromSarif(doc)));
+    } else {
+      process.stdout.write(sarifJson);
+    }
     if (o.sarifFile) {
       fs.mkdirSync(path.dirname(path.resolve(o.sarifFile)), { recursive: true });
       fs.writeFileSync(path.resolve(o.sarifFile), sarifJson, 'utf8');
@@ -440,7 +449,7 @@ async function main() {
     if (o.fixFile) {
       fs.writeFileSync(path.resolve(o.fixFile), secrets.redact(fixSql), 'utf8');
     }
-    return exitCodeFor(summary, { sarif: true });
+    return exitCodeFor(summary, { sarif: o.format === 'sarif' });
   }
 
   if (o.json) {
@@ -482,7 +491,7 @@ async function main() {
       setAside: [intent, rlsIntent, secdef]
         .flatMap((x) => (x && x.setAside ? x.setAside : [])),
     }, null, 2)) + '\n');
-  } else {
+  } else if (!o.quiet) {
     process.stdout.write(secrets.redact(renderReport(ctx)) + '\n');
     process.stdout.write('\n' + t(lang, 'summaryLine',
       summary.actionable, summary.explained, summary.notApplicable, summary.unreachable) + '\n');
@@ -516,7 +525,7 @@ async function main() {
     });
     fs.mkdirSync(path.dirname(path.resolve(o.sarifFile)), { recursive: true });
     fs.writeFileSync(path.resolve(o.sarifFile), secrets.redact(JSON.stringify(doc, null, 2)), "utf8");
-    if (!o.json) {
+    if (!o.json && !o.quiet) {
       process.stdout.write(t(lang, 'sarifWritten', path.resolve(o.sarifFile), findingCount) + '\n');
     }
     for (const ostrz of warnings) process.stderr.write('supadrift: ' + ostrz + '\n');
@@ -524,7 +533,7 @@ async function main() {
 
   if (o.fixFile) {
     fs.writeFileSync(path.resolve(o.fixFile), secrets.redact(fixSql), 'utf8');
-    if (!o.json) process.stdout.write(t(lang, 'fixWritten', path.resolve(o.fixFile)) + '\n');
+    if (!o.json && !o.quiet) process.stdout.write(t(lang, 'fixWritten', path.resolve(o.fixFile)) + '\n');
   }
 
   // With --sarif the result goes to the Security tab, not to the build result.

@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { buildExpected } = require('./expected');
 const { classify, HYGIENE } = require('./secdef');
+const { RLS_META, enrichRules, sarifReportingDescriptor } = require('./rule-meta');
 
 const SARIF_SCHEMA = 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json';
 const INFO_URI = 'https://github.com/wojnarowicz-dev/supadrift';
@@ -47,7 +48,8 @@ const RLS_RULES = [
   },
 ];
 
-const RLS_RULE_MAP = new Map(RLS_RULES.map((r) => [r.id, r]));
+const ENRICHED_RLS_RULES = enrichRules(RLS_RULES, RLS_META);
+const RLS_RULE_MAP = new Map(ENRICHED_RLS_RULES.map((r) => [r.id, r]));
 const WRITE_COMMANDS = new Set(['insert', 'update', 'delete', 'all']);
 const EXPOSED_ROLES = new Set(['public', 'anon', 'authenticated']);
 
@@ -424,13 +426,7 @@ function buildRlsSarif(audit, opts = {}) {
           name: 'supadrift',
           version,
           informationUri: INFO_URI,
-          rules: usedRules.map((r) => ({
-            id: r.id,
-            name: r.name,
-            shortDescription: { text: r.short },
-            fullDescription: { text: r.full },
-            defaultConfiguration: { level: r.defaultLevel },
-          })),
+          rules: usedRules.map((r) => sarifReportingDescriptor(r, r.defaultLevel)),
         },
       },
       automationDetails: { id: 'supadrift/rls-audit/' + audit.schemas.join('+') },
@@ -467,7 +463,7 @@ function renderRlsReport(audit) {
 }
 
 module.exports = {
-  RLS_RULES,
+  RLS_RULES: ENRICHED_RLS_RULES,
   auditRlsMigrations,
   buildRlsSarif,
   renderRlsReport,
