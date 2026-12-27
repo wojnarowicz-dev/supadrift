@@ -140,6 +140,27 @@ function assertCouldNotCheck(run) {
   assert.match(run.result.stdout, /^::error::/m);
 }
 
+test('action format json on exit 2 keeps stdout JSON.parse-able', () => {
+  const workHint = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-json-exit2-'));
+  const run = runFailingAction({
+    migrationsDir: path.join(workHint, 'missing-migrations'),
+    env: { INPUT_FORMAT: 'json' },
+  });
+  try {
+    assert.equal(run.result.status, 2, 'stderr: ' + run.result.stderr + '\nstdout: ' + run.result.stdout);
+    const parsed = JSON.parse(run.result.stdout);
+    assert.equal(typeof parsed, 'object');
+    assert.ok(parsed.error, 'exit 2 JSON must include the error; stdout: ' + run.result.stdout);
+    assert.doesNotMatch(run.result.stdout, /could not check/i);
+    assert.doesNotMatch(run.result.stdout, /^::error::/m);
+    const summary = fs.readFileSync(run.summaryFile, 'utf8');
+    assert.match(summary, /could not complete the check/i);
+  } finally {
+    fs.rmSync(run.work, { recursive: true, force: true });
+    fs.rmSync(workHint, { recursive: true, force: true });
+  }
+});
+
 test('action run does not write a clean summary when the migrations directory is missing', () => {
   const workHint = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-missing-path-'));
   const run = runFailingAction({

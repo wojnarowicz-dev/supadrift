@@ -166,8 +166,12 @@ function writeActionReport(opts) {
 
   if (failedCheck || !sarifPath || !fs.existsSync(sarifPath)) {
     const missing = couldNotCheckSummary(failedCheck ? exitCode : 2);
-    process.stdout.write(redact(missing.human));
-    if (annotations) process.stdout.write(redact(missing.annotation));
+    if (format === 'json') {
+      process.stderr.write(redact(missing.human));
+    } else {
+      process.stdout.write(redact(missing.human));
+      if (annotations) process.stdout.write(redact(missing.annotation));
+    }
     if (summaryPath) fs.appendFileSync(summaryPath, redact(missing.markdown), 'utf8');
     return;
   }

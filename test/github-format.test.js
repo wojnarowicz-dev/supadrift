@@ -187,6 +187,47 @@ test('writeActionReport does not treat a stale clean SARIF as success after exit
   }
 });
 
+test('writeActionReport keeps json stdout empty on exit 2 and still writes the step summary', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-json-exit2-report-'));
+  const summaryFile = path.join(work, 'step-summary.md');
+  fs.writeFileSync(summaryFile, '', 'utf8');
+  const missing = path.join(work, 'missing.sarif');
+  const stdout = [];
+  const stderr = [];
+  const originalOut = process.stdout.write;
+  const originalErr = process.stderr.write;
+  process.stdout.write = (chunk) => {
+    stdout.push(String(chunk));
+    return true;
+  };
+  process.stderr.write = (chunk) => {
+    stderr.push(String(chunk));
+    return true;
+  };
+  try {
+    writeActionReport({
+      sarifPath: missing,
+      format: 'JSON',
+      annotations: 'true',
+      stepSummary: summaryFile,
+      exitCode: 2,
+    });
+  } finally {
+    process.stdout.write = originalOut;
+    process.stderr.write = originalErr;
+  }
+  const out = stdout.join('');
+  const err = stderr.join('');
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  try {
+    assert.equal(out, '', 'json exit 2 must not append text to stdout; stdout: ' + out);
+    assert.match(summary, /could not complete the check/i);
+    assert.match(err, /could not complete the check/i);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('writeActionReport does not call a missing SARIF file a clean pass', () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-missing-sarif-'));
   const summaryFile = path.join(work, 'step-summary.md');
