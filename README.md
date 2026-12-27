@@ -6,11 +6,11 @@
 
 [![CI](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml/badge.svg)](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/supadrift.svg)](https://www.npmjs.com/package/supadrift)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 <sub>Claude Code plugin · MCP server · GitHub Action · Node 18+ · Linux and Windows</sub>
 
-[Quick start](#quick-start) · [What it checks](#what-it-checks) · [MCP](#mcp) · [Reference](docs/reference.md) · [Polski](README.pl.md)
+[Quick start](#quick-start) · [GitHub Action](#github-action) · [What it checks](#what-it-checks) · [MCP](#mcp) · [Reference](docs/reference.md) · [Polski](README.pl.md)
 
 ![supadrift catching permission drift in a dark terminal](https://raw.githubusercontent.com/wojnarowicz-dev/supadrift/main/docs/demo.svg)
 
@@ -23,6 +23,12 @@ Supabase Security Advisor looks only at the database. File-only linters look onl
 ## Quick start
 
 ```bash
+npx supadrift --rls --migrations supabase/migrations
+```
+
+To compare the migrations with the live database through a linked Supabase CLI:
+
+```bash
 npx supadrift --via-cli --migrations supabase/migrations
 ```
 
@@ -32,36 +38,7 @@ Node 18 or newer. `--via-cli` reads a project already linked in the Supabase CLI
 
 This page describes 0.3.0. npm still serves 0.2.1; until 0.3.0 is published, install the current code in your project with `npm install -D github:wojnarowicz-dev/supadrift` and the command above will use it.
 
-```
-$ npx supadrift --via-cli --migrations supabase/migrations
-supadrift — migration and database drift
---------------------------------------------------------------------------
-migrations : supabase/migrations
-           1 files, 2 functions, 1 grant / 2 revoke
-database   : Supabase CLI (--linked), project directory: notes-app
-           2 functions in schema public
-
-function drift              : 1
-no callable role            : 1
-
-IN BOTH, BUT DIFFERENT  (1)
---------------------------------------------------------------------------
-  public.restore_note(uuid)
-      service_role     the database has EXECUTE, the migrations do NOT have this grant
-      last privilege change in migrations: 20240110120000_notes.sql:21 (revoke public, anon, authenticated)
-
-NO CALLABLE ROLE  (1)
---------------------------------------------------------------------------
-  public.restore_note(uuid)     dead: in migrations
-      apart from the owner (postgres) nobody holds EXECUTE
-      revoke without a matching grant: 20240110120000_notes.sql:21 (from public, anon, authenticated)
-      the missing half of the pair is most likely:
-        grant execute on function public.restore_note(uuid) to service_role;
-
-summary: actionable=2  explained=0  notApplicable=0  unreachable=0
-```
-
-The database grants `EXECUTE` on `restore_note` to `service_role`; the migrations do not. After the revoke from `public`, only the owner can call the function.
+The demo reports `IN BOTH, BUT DIFFERENT` for `public.restore_note(uuid)`: the database grants `EXECUTE` to `service_role`; the migrations do not. After the revoke from `public`, the same function is listed under `NO CALLABLE ROLE` — only the owner can call it.
 
 | exit | meaning |
 |---|---|
