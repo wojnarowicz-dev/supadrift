@@ -240,3 +240,57 @@ test('English SARIF, GitHub annotations, and step summary translate catalog toke
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('English SARIF keeps search_path schema names that match catalog tokens', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-sarif-path-'));
+  fs.writeFileSync(path.join(dir, '20260101000000_paths.sql'), [
+    'create function public.token_path() returns void language plpgsql',
+    'set search_path = jest',
+    'as $$ begin end; $$;',
+    'create function public.proto_path() returns void language plpgsql',
+    'set search_path = constructor',
+    'as $$ begin end; $$;',
+  ].join('\n'), 'utf8');
+
+  try {
+    const expected = buildExpected(dir, { schemas: ['public'] });
+    const functions = await introspect(drv([
+      {
+        schema: 'public', name: 'token_path', argtypes: [], owner: 'postgres', kind: 'f',
+        returns: 'void', body: '', security_definer: false, config: ['search_path=public'],
+        acl: ['postgres=X/postgres'], acl_is_default: true,
+      },
+      {
+        schema: 'public', name: 'proto_path', argtypes: [], owner: 'postgres', kind: 'f',
+        returns: 'void', body: '', security_definer: false, config: ['search_path=public'],
+        acl: ['postgres=X/postgres'], acl_is_default: true,
+      },
+    ]), { schemas: ['public'] });
+    const ctx = {
+      result: compare(expected.functions, functions.functions),
+      intent: [],
+      secdef: [],
+      tableResult: null,
+      tableGrants: [],
+      policyResult: null,
+      triggerResult: null,
+      eventTriggerResult: null,
+      rlsIntent: [],
+      expectedInfo: expected,
+      actualInfo: { functions: functions.functions, tables: new Map(), policies: new Map() },
+      target: '(test)',
+      options: { migrationsDir: dir, schemas: ['public'], asOf: null },
+    };
+    const { doc } = buildSarif(ctx, {
+      baseDir: dir, migrationsDir: dir, version: '0.3.0', lang: 'en',
+    });
+    const text = doc.runs[0].results.map((r) => r.message.text).join('\n');
+    assert.match(text, /search_path: migrations "jest", database "public"/);
+    assert.match(text, /search_path: migrations "constructor", database "public"/);
+    assert.doesNotMatch(text, /migrations "present"/);
+    assert.doesNotMatch(text, /migrations "undefined"/);
+    assertNoPolish('search_path SARIF', JSON.stringify(doc));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

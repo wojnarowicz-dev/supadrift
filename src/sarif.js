@@ -79,9 +79,17 @@ const TOKEN = {
 };
 
 function show(lang, value) {
+  if (!Object.prototype.hasOwnProperty.call(TOKEN, value)) return value;
   const token = TOKEN[value];
-  if (!token) return value;
   return lang === 'pl' ? token.pl : token.en;
+}
+
+function showSearchPath(lang, value) {
+  return value === '(nie ustawiony)' ? tr(lang, '(not set)', '(nie ustawiony)') : value;
+}
+
+function showGrantList(lang, value) {
+  return value === '(nic)' ? tr(lang, '(none)', '(nic)') : value;
 }
 
 /** The last place in the migrations that touched this object. */
@@ -133,8 +141,8 @@ function collectFindings(ctx, lang) {
     for (const a of d.attrs || []) {
       add('supadrift/function-attribute-drift', d.key + '|' + a.what,
         d.text + ' — ' + a.what + ': '
-        + tr(language, 'migrations', 'migracje') + ' "' + show(language, a.inMigrations) + '", '
-        + tr(language, 'database', 'baza') + ' "' + show(language, a.inDb) + '".', loc);
+        + tr(language, 'migrations', 'migracje') + ' "' + showSearchPath(language, a.inMigrations) + '", '
+        + tr(language, 'database', 'baza') + ' "' + showSearchPath(language, a.inDb) + '".', loc);
     }
   }
   for (const d of ctx.result.onlyInMigrations) {
@@ -209,15 +217,15 @@ function collectFindings(ctx, lang) {
     for (const r of d.roles) {
       add('supadrift/table-grant-drift', d.key + '|' + r.role,
         d.text + ' — ' + tr(language, 'role ', 'rola ') + r.role + ': '
-        + tr(language, 'migrations', 'migracje') + ' [' + show(language, r.inMigrations) + '], '
-        + tr(language, 'database', 'baza') + ' [' + show(language, r.inDb) + '].', loc);
+        + tr(language, 'migrations', 'migracje') + ' [' + showGrantList(language, r.inMigrations) + '], '
+        + tr(language, 'database', 'baza') + ' [' + showGrantList(language, r.inDb) + '].', loc);
     }
     for (const c of d.columns) {
       add('supadrift/table-grant-drift', d.key + '|' + c.column + '|' + c.role,
         d.text + ', ' + tr(language, 'column ', 'kolumna ') + c.column
         + tr(language, ', role ', ', rola ') + c.role
-        + ': ' + tr(language, 'migrations', 'migracje') + ' [' + show(language, c.inMigrations) + '], '
-        + tr(language, 'database', 'baza') + ' [' + show(language, c.inDb) + '].', loc);
+        + ': ' + tr(language, 'migrations', 'migracje') + ' [' + showGrantList(language, c.inMigrations) + '], '
+        + tr(language, 'database', 'baza') + ' [' + showGrantList(language, c.inDb) + '].', loc);
     }
   }
   for (const f of ctx.rlsIntent || []) {
