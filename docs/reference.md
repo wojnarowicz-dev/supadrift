@@ -876,7 +876,7 @@ permissions:
       --hide-target \
       --no-fix
 
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4
   if: always() && hashFiles('supadrift.sarif') != ''
   with:
     sarif_file: supadrift.sarif
@@ -991,10 +991,11 @@ jobs:
           format: sarif
           sarif-file: supadrift.sarif
           fail-on-findings: true
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:
           sarif_file: supadrift.sarif
+          category: supadrift
 ```
 
 You can also run the offline RLS audit locally with SARIF output:
