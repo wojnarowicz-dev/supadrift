@@ -46,7 +46,7 @@ test('README GitHub Action snippet is a one-line uses call with hardened default
   const block = yaml[1];
   assert.match(block, /permissions:\s*\{\}/);
   assert.match(block, /runs-on:\s*ubuntu-24\.04/);
-  assert.match(block, /actions\/checkout@v6/);
+  assert.match(block, /actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803/);
   assert.match(block, /persist-credentials:\s*false/);
   assert.match(block, /uses:\s*wojnarowicz-dev\/supadrift@main\s*$/m);
   assert.doesNotMatch(block, /path:\s*supabase\/migrations/);
@@ -58,7 +58,7 @@ test('example workflow uses hardened permissions, checkout, and runner', () => {
   const text = read('examples/supadrift-workflow.yml');
   assert.match(text, /^permissions:\s*\{\}/m);
   assert.match(text, /runs-on:\s*ubuntu-24\.04/);
-  assert.match(text, /actions\/checkout@v6/);
+  assert.match(text, /actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803/);
   assert.match(text, /persist-credentials:\s*false/);
   assert.match(text, /contents:\s*read/);
   assert.match(text, /security-events:\s*write/);

@@ -77,8 +77,11 @@ runs:
         INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
         set +e
+        INPUT_FORMAT="$(printf '%s' "${INPUT_FORMAT:-sarif}" | tr '[:upper:]' '[:lower:]')"
         OUT_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/supadrift-output.XXXXXX")"
-        trap 'rm -f "$OUT_FILE"' EXIT
+        SARIF_TMP=""
+        # Keep a generated SARIF only when a later upload step still needs it.
+        trap 'rm -f "$OUT_FILE"; if [ -n "$SARIF_TMP" ] && [ "$INPUT_UPLOAD_SARIF" != "true" ]; then rm -f "$SARIF_TMP"; fi' EXIT
 
         ARGS=("--migrations" "$INPUT_PATH")
         IFS=',' read -ra SCHEMA_LIST <<< "$INPUT_SCHEMAS"
@@ -97,7 +100,8 @@ runs:
         ARGS+=("--format" "$INPUT_FORMAT")
         SARIF_PATH="$INPUT_SARIF_FILE"
         if [ -z "$SARIF_PATH" ]; then
-          SARIF_PATH="${RUNNER_TEMP:-/tmp}/supadrift.sarif"
+          SARIF_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/supadrift-sarif.XXXXXX")"
+          SARIF_PATH="$SARIF_TMP"
         fi
         ARGS+=("--sarif" "$SARIF_PATH")
         rm -f "$SARIF_PATH"
@@ -111,7 +115,11 @@ runs:
             EXIT_CODE="$EXIT_CODE" \
             node "$GITHUB_ACTION_PATH/src/github-format.js"
           echo "findings_count=0" >> "$GITHUB_OUTPUT"
-          echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
+          if [ -z "$INPUT_SARIF_FILE" ] && [ "$INPUT_UPLOAD_SARIF" != "true" ]; then
+            echo "sarif_file=" >> "$GITHUB_OUTPUT"
+          else
+            echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
+          fi
           exit "$EXIT_CODE"
         fi
 
@@ -130,7 +138,11 @@ runs:
         fi
 
         echo "findings_count=$FINDINGS_COUNT" >> "$GITHUB_OUTPUT"
-        echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
+        if [ -z "$INPUT_SARIF_FILE" ] && [ "$INPUT_UPLOAD_SARIF" != "true" ]; then
+          echo "sarif_file=" >> "$GITHUB_OUTPUT"
+        else
+          echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
+        fi
 
         if [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]; then
           if [ "${FINDINGS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
@@ -157,7 +169,7 @@ runs:
 
     - name: Upload SARIF
       if: ${{ always() && inputs.upload-sarif == 'true' && steps.sarif-present.outputs.exists == 'true' }}
-      uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ steps.run.outputs.sarif_file }}
         category: supadrift

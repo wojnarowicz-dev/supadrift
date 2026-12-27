@@ -659,7 +659,7 @@ zgodna i obie były w błędzie. Rozjazd wynosi tam **zero**, a kontrola zamiaru
 i tak mówi `martwa: w obu`. Ten scenariusz jest zapięty w
 `test/intent.test.js` jako pierwszy test i chodzi bez bazy.
 
-Wszystkie przebiegi: `npm test` — 286 testów, bez połączenia z czymkolwiek.
+Wszystkie przebiegi: `npm test` — 297 testów, bez połączenia z czymkolwiek.
 
 ## Sześć wyzwalaczy, których nie było w atrapie
 
@@ -868,7 +868,7 @@ permissions:
       --hide-target \
       --no-fix
 
-- uses: github/codeql-action/upload-sarif@v4
+- uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
   if: always() && hashFiles('supadrift.sarif') != ''
   with:
     sarif_file: supadrift.sarif

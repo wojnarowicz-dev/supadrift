@@ -187,6 +187,47 @@ test('writeActionReport does not treat a stale clean SARIF as success after exit
   }
 });
 
+test('writeActionReport keeps json stdout empty on exit 2 and still writes the step summary', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-json-exit2-report-'));
+  const summaryFile = path.join(work, 'step-summary.md');
+  fs.writeFileSync(summaryFile, '', 'utf8');
+  const missing = path.join(work, 'missing.sarif');
+  const stdout = [];
+  const stderr = [];
+  const originalOut = process.stdout.write;
+  const originalErr = process.stderr.write;
+  process.stdout.write = (chunk) => {
+    stdout.push(String(chunk));
+    return true;
+  };
+  process.stderr.write = (chunk) => {
+    stderr.push(String(chunk));
+    return true;
+  };
+  try {
+    writeActionReport({
+      sarifPath: missing,
+      format: 'JSON',
+      annotations: 'true',
+      stepSummary: summaryFile,
+      exitCode: 2,
+    });
+  } finally {
+    process.stdout.write = originalOut;
+    process.stderr.write = originalErr;
+  }
+  const out = stdout.join('');
+  const err = stderr.join('');
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  try {
+    assert.equal(out, '', 'json exit 2 must not append text to stdout; stdout: ' + out);
+    assert.match(summary, /could not complete the check/i);
+    assert.match(err, /could not complete the check/i);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('writeActionReport does not call a missing SARIF file a clean pass', () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-missing-sarif-'));
   const summaryFile = path.join(work, 'step-summary.md');
@@ -228,9 +269,9 @@ test('escapeCell neutralizes HTML, backticks, and table pipes', () => {
   assert.match(escaped, /&lt;script&gt;/);
 });
 
-test('markdownSummary caps the findings table at 50 rows', () => {
+function findingsDoc(count) {
   const results = [];
-  for (let i = 1; i <= 53; i++) {
+  for (let i = 1; i <= count; i++) {
     results.push({
       ruleId: 'supadrift/rls-not-enabled',
       level: 'error',
@@ -243,11 +284,86 @@ test('markdownSummary caps the findings table at 50 rows', () => {
       }],
     });
   }
-  const md = markdownSummary({ runs: [{ results }] });
+  return { runs: [{ results }] };
+}
+
+test('markdownSummary caps the findings table at 50 rows', () => {
+  const md = markdownSummary(findingsDoc(53));
   const dataRows = md.split('\n').filter((line) => line.startsWith('| supadrift/'));
   assert.equal(dataRows.length, 50);
   assert.match(md, /\.\.\.and 3 more findings/);
   assert.doesNotMatch(md, /Finding 51/);
+});
+
+test('markdownSummary omits the overflow note at exactly 50 findings', () => {
+  const md = markdownSummary(findingsDoc(50));
+  const dataRows = md.split('\n').filter((line) => line.startsWith('| supadrift/'));
+  assert.equal(dataRows.length, 50);
+  assert.doesNotMatch(md, /\.\.\.and \d+ more finding/);
+});
+
+test('markdownSummary uses the singular overflow note for 51 findings', () => {
+  const md = markdownSummary(findingsDoc(51));
+  const dataRows = md.split('\n').filter((line) => line.startsWith('| supadrift/'));
+  assert.equal(dataRows.length, 50);
+  assert.match(md, /\.\.\.and 1 more finding$/m);
+  assert.doesNotMatch(md, /\.\.\.and 1 more findings/);
+});
+
+test('markdownSummary uses the plural overflow note for 52 findings', () => {
+  const md = markdownSummary(findingsDoc(52));
+  const dataRows = md.split('\n').filter((line) => line.startsWith('| supadrift/'));
+  assert.equal(dataRows.length, 50);
+  assert.match(md, /\.\.\.and 2 more findings/);
+});
+
+function captureActionReport(opts) {
+  const chunks = [];
+  const original = process.stdout.write;
+  process.stdout.write = (chunk) => {
+    chunks.push(String(chunk));
+    return true;
+  };
+  try {
+    writeActionReport(opts);
+  } finally {
+    process.stdout.write = original;
+  }
+  return chunks.join('');
+}
+
+test('writeActionReport skips annotations when format is json or JSON', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-json-report-'));
+  const sarifPath = path.join(work, 'report.sarif');
+  fs.writeFileSync(sarifPath, JSON.stringify(findingsDoc(1)), 'utf8');
+  try {
+    for (const format of ['json', 'JSON']) {
+      const out = captureActionReport({
+        sarifPath,
+        format,
+        annotations: 'true',
+      });
+      assert.equal(out, '', 'format ' + format + ' must not append annotations; stdout: ' + out);
+    }
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('writeActionReport treats format GITHUB as github and does not reprint annotations', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-github-case-'));
+  const sarifPath = path.join(work, 'report.sarif');
+  fs.writeFileSync(sarifPath, JSON.stringify(findingsDoc(1)), 'utf8');
+  try {
+    const out = captureActionReport({
+      sarifPath,
+      format: 'GITHUB',
+      annotations: 'true',
+    });
+    assert.equal(out, '', 'format GITHUB must not reprint annotations; stdout: ' + out);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test('CLI --help documents --format github', () => {
