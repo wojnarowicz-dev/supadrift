@@ -7,7 +7,19 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { markdownSummary, humanSummary } = require('../src/github-format');
+const { markdownSummary, humanSummary, formatGithubOutput, findingsFromSarif } = require('../src/github-format');
+const { buildExpected } = require('../src/expected');
+const {
+  introspect, introspectTables, introspectPolicies, introspectTriggers, introspectEventTriggers,
+  introspectColumnAcls, introspectDefaultAcl,
+} = require('../src/introspect');
+const {
+  compare, compareTables, comparePolicies, compareTriggers, compareEventTriggers,
+} = require('../src/compare');
+const { checkOwnerOnly, checkRlsWithoutPolicy } = require('../src/intent');
+const { checkSecurityDefiner } = require('../src/secdef');
+const { compareTableGrants } = require('../src/tablegrants');
+const { buildSarif } = require('../src/sarif');
 
 const BIN = path.join(__dirname, '..', 'bin', 'supadrift.js');
 
@@ -30,7 +42,14 @@ const POLISH = [
   /Polityka jest w migracjach/,
   /Wyzwalacz jest w migracjach/,
   /Migracja tworzy/,
+  /\(nie ustawiony\)/,
+  /\(nic\)/,
+  /\(wszystkie\)/,
+  /tabelowy/,
+  /zdarzeniowy/,
 ];
+
+const drv = (rows) => ({ query: async () => rows, close: async () => {} });
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -122,5 +141,102 @@ test('drift SARIF, GitHub annotations, and step summary stay English by default 
     } finally {
       fs.rmSync(githubRun.project, { recursive: true, force: true });
     }
+  }
+});
+
+async function catalogTokenContext() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-sarif-tokens-'));
+  fs.writeFileSync(path.join(dir, '20260101000000_start.sql'), [
+    'create table public.t (id uuid primary key, status text);',
+    'revoke all on table public.t from anon;',
+    'create function public.plain() returns void language plpgsql as $$ begin end; $$;',
+    'create trigger t_touch before update of status on public.t',
+    '  for each row execute function public.plain();',
+  ].join('\n'), 'utf8');
+
+  const expected = buildExpected(dir, { schemas: ['public'] });
+  const functions = await introspect(drv([{
+    schema: 'public', name: 'plain', argtypes: [], owner: 'postgres', kind: 'f',
+    returns: 'void', body: '', security_definer: false, config: ['search_path=public'],
+    acl: ['postgres=X/postgres'], acl_is_default: false,
+  }]), { schemas: ['public'] });
+  const tables = await introspectTables(drv([{
+    schema: 'public', name: 't', rls: false, force_rls: false, kind: 'r', owner: 'postgres',
+    acl: ['anon=r/postgres'], acl_is_default: false,
+  }]), { schemas: ['public'] });
+  const policies = await introspectPolicies(drv([]), { schemas: ['public'] });
+  const triggers = await introspectTriggers(drv([{
+    schema: 'public', table_name: 't', name: 't_touch',
+    tgtype: 1 | 2 | 16, enabled: 'O',
+    function_name: 'public.plain', update_columns: [],
+    when_expr: null, is_constraint: false,
+  }, {
+    schema: 'public', table_name: 't', name: 'only_db',
+    tgtype: 1 | 2 | 16, enabled: 'O',
+    function_name: 'public.plain', update_columns: [],
+    when_expr: null, is_constraint: false,
+  }]), { schemas: ['public'] });
+  const eventTriggers = await introspectEventTriggers(drv([{
+    name: 'ensure_rls', event: 'ddl_command_end', enabled: 'O',
+    function_schema: 'public', function_name: 'public.plain', tags: [],
+  }]));
+  const columns = await introspectColumnAcls(drv([]), { schemas: ['public'] });
+  const defaults = await introspectDefaultAcl(drv([{
+    schema: '', owner: 'postgres', objtype: 'r', acl: [], server_version: '150000',
+  }]), { schemas: ['public'] });
+
+  return {
+    dir,
+    ctx: {
+      result: compare(expected.functions, functions.functions),
+      intent: checkOwnerOnly(expected.functions, functions.functions, {}),
+      secdef: checkSecurityDefiner(expected.functions, functions.functions, {}),
+      tableResult: compareTables(expected.tables, tables),
+      tableGrants: compareTableGrants(expected.tables, tables, columns, defaults, {}),
+      policyResult: comparePolicies(expected.policies, policies),
+      triggerResult: compareTriggers(expected.triggers, triggers, {}),
+      eventTriggerResult: compareEventTriggers(expected.eventTriggers, eventTriggers, {}),
+      rlsIntent: checkRlsWithoutPolicy(expected.tables, tables, expected.policies, policies, {}),
+      expectedInfo: expected,
+      actualInfo: { functions: functions.functions, tables, policies },
+      target: '(test)',
+      options: { migrationsDir: dir, schemas: ['public'], asOf: null },
+    },
+  };
+}
+
+test('English SARIF, GitHub annotations, and step summary translate catalog tokens', async () => {
+  const { ctx, dir } = await catalogTokenContext();
+  try {
+    for (const lang of [undefined, 'en']) {
+      const { doc } = buildSarif(ctx, {
+        baseDir: dir, migrationsDir: dir, version: '0.3.0', lang,
+      });
+      const sarif = JSON.stringify(doc);
+      const github = formatGithubOutput(findingsFromSarif(doc));
+      const summary = markdownSummary(doc);
+      assert.ok(doc.runs[0].results.length > 0, 'fixture must produce catalog-token findings');
+      assert.match(sarif, /\(not set\)/);
+      assert.match(sarif, /\(none\)/);
+      assert.match(sarif, /\(all\)/);
+      assert.match(sarif, /\[table\]/);
+      assert.match(sarif, /\[event\]/);
+      assertNoPolish('SARIF lang=' + lang, sarif);
+      assertNoPolish('GitHub annotations lang=' + lang, github);
+      assertNoPolish('human summary lang=' + lang, humanSummary(doc));
+      assertNoPolish('step summary lang=' + lang, summary);
+    }
+
+    const polish = buildSarif(ctx, {
+      baseDir: dir, migrationsDir: dir, version: '0.3.0', lang: 'pl',
+    }).doc;
+    const polishText = JSON.stringify(polish);
+    assert.match(polishText, /\(nie ustawiony\)/);
+    assert.match(polishText, /\(nic\)/);
+    assert.match(polishText, /\(wszystkie\)/);
+    assert.match(polishText, /\[tabelowy\]/);
+    assert.match(polishText, /\[zdarzeniowy\]/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

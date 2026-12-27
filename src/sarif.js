@@ -71,6 +71,11 @@ const TOKEN = {
   'brak-search-path': { en: 'no-search-path', pl: 'brak-search-path' },
   'bez-pg_temp': { en: 'missing-pg_temp', pl: 'bez-pg_temp' },
   'pg_temp-nie-na-koncu': { en: 'pg_temp-not-last', pl: 'pg_temp-nie-na-koncu' },
+  tabelowy: { en: 'table', pl: 'tabelowy' },
+  zdarzeniowy: { en: 'event', pl: 'zdarzeniowy' },
+  '(nic)': { en: '(none)', pl: '(nic)' },
+  '(wszystkie)': { en: '(all)', pl: '(wszystkie)' },
+  '(nie ustawiony)': { en: '(not set)', pl: '(nie ustawiony)' },
 };
 
 function show(lang, value) {
@@ -128,8 +133,8 @@ function collectFindings(ctx, lang) {
     for (const a of d.attrs || []) {
       add('supadrift/function-attribute-drift', d.key + '|' + a.what,
         d.text + ' — ' + a.what + ': '
-        + tr(language, 'migrations', 'migracje') + ' "' + a.inMigrations + '", '
-        + tr(language, 'database', 'baza') + ' "' + a.inDb + '".', loc);
+        + tr(language, 'migrations', 'migracje') + ' "' + show(language, a.inMigrations) + '", '
+        + tr(language, 'database', 'baza') + ' "' + show(language, a.inDb) + '".', loc);
     }
   }
   for (const d of ctx.result.onlyInMigrations) {
@@ -204,15 +209,15 @@ function collectFindings(ctx, lang) {
     for (const r of d.roles) {
       add('supadrift/table-grant-drift', d.key + '|' + r.role,
         d.text + ' — ' + tr(language, 'role ', 'rola ') + r.role + ': '
-        + tr(language, 'migrations', 'migracje') + ' [' + r.inMigrations + '], '
-        + tr(language, 'database', 'baza') + ' [' + r.inDb + '].', loc);
+        + tr(language, 'migrations', 'migracje') + ' [' + show(language, r.inMigrations) + '], '
+        + tr(language, 'database', 'baza') + ' [' + show(language, r.inDb) + '].', loc);
     }
     for (const c of d.columns) {
       add('supadrift/table-grant-drift', d.key + '|' + c.column + '|' + c.role,
         d.text + ', ' + tr(language, 'column ', 'kolumna ') + c.column
         + tr(language, ', role ', ', rola ') + c.role
-        + ': ' + tr(language, 'migrations', 'migracje') + ' [' + c.inMigrations + '], '
-        + tr(language, 'database', 'baza') + ' [' + c.inDb + '].', loc);
+        + ': ' + tr(language, 'migrations', 'migracje') + ' [' + show(language, c.inMigrations) + '], '
+        + tr(language, 'database', 'baza') + ' [' + show(language, c.inDb) + '].', loc);
     }
   }
   for (const f of ctx.rlsIntent || []) {
