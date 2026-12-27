@@ -168,7 +168,10 @@ const RULES = [
   },
 ];
 
-const BY_ID = new Map(RULES.map((r) => [r.id, r]));
+const { DRIFT_META, enrichRules } = require('./rule-meta');
+
+const ENRICHED = enrichRules(RULES, DRIFT_META);
+const BY_ID = new Map(ENRICHED.map((r) => [r.id, r]));
 
 function rule(id) {
   const r = BY_ID.get(id);
@@ -176,4 +179,4 @@ function rule(id) {
   return r;
 }
 
-module.exports = { RULES, BY_ID, rule };
+module.exports = { RULES: ENRICHED, BY_ID, rule };

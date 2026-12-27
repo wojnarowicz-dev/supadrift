@@ -33,19 +33,22 @@ on:
     - cron: '17 6 * * 1'
   workflow_dispatch:
 
-permissions:
-  contents: read
-  security-events: write   # upload-sarif needs it
+permissions: {}
 
 jobs:
   drift:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write   # upload-sarif needs it
     # Skipped for pull requests from forks: they have no access to secrets, so the
     # run would only fail on the missing connection string.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -70,7 +73,7 @@ jobs:
         # `always()` on purpose: if supadrift failed AFTER writing the file, what it
         # managed to find is still worth seeing.
         if: always() && hashFiles('supadrift.sarif') != ''
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         with:
           sarif_file: supadrift.sarif
           category: supadrift

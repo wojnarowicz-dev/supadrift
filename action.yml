@@ -14,7 +14,7 @@ inputs:
     required: false
     default: 'rls'
   format:
-    description: 'Output format: sarif, json, or text'
+    description: 'Output format: sarif, json, text, or github'
     required: false
     default: 'sarif'
   sarif-file:
@@ -29,6 +29,14 @@ inputs:
     description: 'Comma-separated PostgreSQL schemas to audit (default: public)'
     required: false
     default: 'public'
+  annotations:
+    description: 'Emit GitHub Actions annotations on the pull request diff (true or false)'
+    required: false
+    default: 'true'
+  upload-sarif:
+    description: 'Upload the SARIF file to GitHub code scanning (true or false)'
+    required: false
+    default: 'false'
 
 outputs:
   findings-count:
@@ -43,26 +51,34 @@ runs:
   steps:
     - name: Install action dependencies
       shell: bash
+      env:
+        GITHUB_ACTION_PATH: ${{ github.action_path }}
+        INPUT_MODE: ${{ inputs.mode }}
       run: |
-        if [ ! -d "${{ github.action_path }}/node_modules" ]; then
-          npm ci --omit=dev --ignore-scripts --prefix "${{ github.action_path }}"
+        if [ "$INPUT_MODE" = "rls" ]; then
+          exit 0
+        fi
+        if [ ! -d "$GITHUB_ACTION_PATH/node_modules" ]; then
+          npm ci --omit=dev --ignore-scripts --prefix "$GITHUB_ACTION_PATH"
         fi
 
     - name: Run supadrift
       id: run
       shell: bash
       env:
+        GITHUB_ACTION_PATH: ${{ github.action_path }}
         INPUT_PATH: ${{ inputs.path }}
         INPUT_MODE: ${{ inputs.mode }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
         INPUT_SCHEMAS: ${{ inputs.schemas }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
       run: |
         set +e
         OUT_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/supadrift-output.XXXXXX")"
-        SARIF_TMP=""
-        trap 'rm -f "$OUT_FILE" "$SARIF_TMP"' EXIT
+        trap 'rm -f "$OUT_FILE"' EXIT
 
         ARGS=("--migrations" "$INPUT_PATH")
         IFS=',' read -ra SCHEMA_LIST <<< "$INPUT_SCHEMAS"
@@ -81,14 +97,32 @@ runs:
         ARGS+=("--format" "$INPUT_FORMAT")
         SARIF_PATH="$INPUT_SARIF_FILE"
         if [ -z "$SARIF_PATH" ]; then
-          SARIF_TMP="$(mktemp "${RUNNER_TEMP:-/tmp}/supadrift-sarif.XXXXXX")"
-          SARIF_PATH="$SARIF_TMP"
+          SARIF_PATH="${RUNNER_TEMP:-/tmp}/supadrift.sarif"
         fi
         ARGS+=("--sarif" "$SARIF_PATH")
+        rm -f "$SARIF_PATH"
 
-        node "${{ github.action_path }}/bin/supadrift.js" "${ARGS[@]}" > "$OUT_FILE"
+        node "$GITHUB_ACTION_PATH/bin/supadrift.js" "${ARGS[@]}" > "$OUT_FILE"
         EXIT_CODE=$?
-        cat "$OUT_FILE"
+
+        if [ "$EXIT_CODE" -ne 0 ] && [ "$EXIT_CODE" -ne 1 ]; then
+          cat "$OUT_FILE"
+          SARIF_PATH="$SARIF_PATH" INPUT_FORMAT="$INPUT_FORMAT" INPUT_ANNOTATIONS="$INPUT_ANNOTATIONS" \
+            EXIT_CODE="$EXIT_CODE" \
+            node "$GITHUB_ACTION_PATH/src/github-format.js"
+          echo "findings_count=0" >> "$GITHUB_OUTPUT"
+          echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
+          exit "$EXIT_CODE"
+        fi
+
+        if [ "$INPUT_FORMAT" = "sarif" ]; then
+          :
+        else
+          cat "$OUT_FILE"
+        fi
+
+        SARIF_PATH="$SARIF_PATH" INPUT_FORMAT="$INPUT_FORMAT" INPUT_ANNOTATIONS="$INPUT_ANNOTATIONS" \
+          node "$GITHUB_ACTION_PATH/src/github-format.js"
 
         FINDINGS_COUNT=0
         if [ -f "$SARIF_PATH" ]; then
@@ -96,11 +130,8 @@ runs:
         fi
 
         echo "findings_count=$FINDINGS_COUNT" >> "$GITHUB_OUTPUT"
-        echo "sarif_file=$INPUT_SARIF_FILE" >> "$GITHUB_OUTPUT"
+        echo "sarif_file=$SARIF_PATH" >> "$GITHUB_OUTPUT"
 
-        if [ "$EXIT_CODE" -eq 2 ]; then
-          exit 2
-        fi
         if [ "$INPUT_FAIL_ON_FINDINGS" = "true" ]; then
           if [ "${FINDINGS_COUNT:-0}" -gt 0 ] 2>/dev/null; then
             exit 1
@@ -110,3 +141,23 @@ runs:
           fi
         fi
         exit 0
+
+    - name: Check SARIF file exists
+      id: sarif-present
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
+      shell: bash
+      env:
+        SARIF_PATH: ${{ steps.run.outputs.sarif_file }}
+      run: |
+        if [ -n "$SARIF_PATH" ] && [ -f "$SARIF_PATH" ]; then
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "exists=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload SARIF
+      if: ${{ always() && inputs.upload-sarif == 'true' && steps.sarif-present.outputs.exists == 'true' }}
+      uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      with:
+        sarif_file: ${{ steps.run.outputs.sarif_file }}
+        category: supadrift

@@ -77,30 +77,44 @@ The database address comes only from `SUPADRIFT_DB_URL`, `SUPABASE_DB_URL`, `DAT
 name: Supabase RLS Audit
 on: [pull_request]
 
-permissions:
-  contents: read
-  security-events: write
+permissions: {}
 
 jobs:
   supadrift:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: wojnarowicz-dev/supadrift@main
-        with:
-          path: supabase/migrations
-          mode: rls
-          format: sarif
-          sarif-file: supadrift.sarif
-          fail-on-findings: true
-      - uses: github/codeql-action/upload-sarif@v4
-        if: always()
-        with:
-          sarif_file: supadrift.sarif
-          category: supadrift
 ```
 
-Live drift against a database, with SARIF uploaded to code scanning, is in [`examples/supadrift-workflow.yml`](examples/supadrift-workflow.yml). Details: [docs/reference.md — In CI](docs/reference.md#in-ci).
+The action annotates the pull request diff by default. Live drift against a database, and optional SARIF upload to code scanning, are in [`examples/supadrift-workflow.yml`](examples/supadrift-workflow.yml). Details: [docs/reference.md — In CI](docs/reference.md#in-ci).
+
+<details>
+<summary>Upload SARIF to code scanning</summary>
+
+```yaml
+permissions: {}
+
+jobs:
+  supadrift:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: wojnarowicz-dev/supadrift@main
+        with:
+          upload-sarif: true
+```
+
+</details>
 
 ## MCP
 

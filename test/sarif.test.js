@@ -220,10 +220,10 @@ test('an object without a source file gets an anchor and says so plainly', async
   const { ctx, dir } = await buildContext();
   try {
     const { doc } = buildSarif(ctx, { baseDir: dir, migrationsDir: dir, version: '0.1.0' });
-    const withoutFile = doc.runs[0].results.filter((r) => /nie ma jej w zadnej migracji|nie ma go w zadnej migracji/.test(r.message.text));
+    const withoutFile = doc.runs[0].results.filter((r) => /missing from every migration/.test(r.message.text));
     assert.ok(withoutFile.length > 0, 'the scenario must include objects that exist only in the database');
     for (const r of withoutFile) {
-      assert.match(r.message.text, /kotwica\s+wskazuje najnowsza migracje/,
+      assert.match(r.message.text, /anchor points at the newest migration/,
         'the fallbackFile anchor must be named plainly, so nobody reads it as the error location');
     }
   } finally {
