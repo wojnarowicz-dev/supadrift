@@ -116,10 +116,11 @@ jobs:
           format: sarif
           sarif-file: supadrift.sarif
           fail-on-findings: true
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:
           sarif_file: supadrift.sarif
+          category: supadrift
 ```
 
 Live drift against a database, with SARIF uploaded to code scanning, is in [`examples/supadrift-workflow.yml`](examples/supadrift-workflow.yml). Details: [docs/reference.md — In CI](docs/reference.md#in-ci).
