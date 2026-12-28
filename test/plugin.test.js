@@ -14,7 +14,7 @@ const MANIFEST = path.join(ROOT, '.claude-plugin', 'plugin.json');
 const COMMAND = path.join(ROOT, 'commands', 'supadrift.md');
 
 function read(file) {
-  return fs.readFileSync(file, 'utf8');
+  return fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 }
 
 test('Claude Code plugin.json is valid JSON and matches package.json', () => {
