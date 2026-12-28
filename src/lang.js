@@ -322,6 +322,14 @@ const S = {
     en: 'supadrift does not send queries containing the word {0}',
     pl: 'supadrift nie wysyła zapytań zawierających słowo {0}',
   },
+  initExists: {
+    en: '.github/workflows/supadrift.yml already exists. Re-run with --force to overwrite.',
+    pl: '.github/workflows/supadrift.yml już istnieje. Uruchom ponownie z --force, aby nadpisać.',
+  },
+  initWrote: {
+    en: 'Wrote .github/workflows/supadrift.yml',
+    pl: 'Zapisano .github/workflows/supadrift.yml',
+  },
 };
 
 function t(lang, key, ...args) {

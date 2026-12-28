@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
-* Optional `supadrift init` writes a least-privilege `.github/workflows/supadrift.yml`. `--dry-run` prints the workflow and writes nothing; `--force` overwrites an existing file. The Claude Code command `/supadrift-init` previews the workflow and writes it only after confirmation.
+* Optional `supadrift init` writes a least-privilege `.github/workflows/supadrift.yml`. `--dry-run` prints the workflow and writes nothing; `--force` overwrites an existing file. The Claude Code command `/supadrift-init` previews the workflow and writes it only after confirmation. Init help and errors follow `--lang`, and the generated workflow keeps the on-disk migrations directory spelling.
 * Claude Code can install this repository as a plugin with `/plugin install wojnarowicz-dev/supadrift`. The plugin ships `.claude-plugin/plugin.json` and the `/supadrift` command, which runs the local CLI against SQL migrations.
 * The Claude Code command and skill run the bundled `bin/supadrift.js` through `node "${CLAUDE_PLUGIN_ROOT}/bin/supadrift.js"` so the directory scanner can confirm which code runs.
 * The step summary overflow note uses the singular `finding` when one extra row is hidden. SARIF `helpUri` values point at per-rule anchors in `docs/reference.md`. Workflow Actions are pinned to commit SHAs. The GitHub Action lowercases `format`, keeps `json` stdout parseable, prints one set of annotations for `GITHUB`, and removes a generated temp SARIF when `sarif-file` is empty and upload is off. On exit 2, `format: json` leaves the CLI JSON on stdout and writes the could-not-check diagnostic to stderr.

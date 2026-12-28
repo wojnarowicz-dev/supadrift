@@ -243,7 +243,7 @@ async function main() {
   }
 
   if (argv[0] === 'init') {
-    return runInit(argv.slice(1), { cwd: process.cwd() });
+    return runInit(argv.slice(1), { cwd: process.cwd(), lang });
   }
 
   const o = parseArgs(argv, lang);

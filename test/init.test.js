@@ -18,7 +18,7 @@ const WORKFLOW_REL = path.join('.github', 'workflows', 'supadrift.yml');
 const CHECKOUT_SHA = 'd23441a48e516b6c34aea4fa41551a30e30af803';
 const SETUP_NODE_SHA = '249970729cb0ef3589644e2896645e5dc5ba9c38';
 
-function run(args, cwd) {
+function run(args, cwd, env) {
   return spawnSync(process.execPath, [BIN, ...args], {
     encoding: 'utf8',
     cwd: cwd || os.tmpdir(),
@@ -27,7 +27,7 @@ function run(args, cwd) {
       LANG: 'C',
       LC_ALL: 'C',
       LC_MESSAGES: 'C',
-    }),
+    }, env || {}),
     timeout: 30000,
   });
 }
@@ -204,6 +204,47 @@ test('commands/supadrift-init.md runs the bundled CLI and never invokes npx', ()
   const frontmatter = text.split('---\n')[1] || '';
   const description = /^description:\s*(.+)$/m.exec(frontmatter);
   assert.ok(description, 'command YAML needs a description');
+});
+
+test('init --lang pl prints Polish help and the existing-file error', () => {
+  const project = tempProject();
+  try {
+    const help = run(['init', '--lang', 'pl', '--help'], project);
+    assert.equal(help.status, 0, (help.stderr || '') + (help.stdout || ''));
+    assert.match(help.stdout || '', /UŻYCIE/);
+    assert.match(help.stdout || '', /wypisz workflow na stdout/);
+    assert.doesNotMatch(help.stdout || '', /print the workflow to stdout/);
+
+    writeMigrations(project, path.join('supabase', 'migrations'));
+    const dest = workflowPath(project);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, 'name: keep-me\n', 'utf8');
+    const refused = run(['init', '--lang', 'pl'], project);
+    assert.notEqual(refused.status, 0);
+    assert.match((refused.stdout || '') + (refused.stderr || ''), /już istnieje/);
+    assert.equal(fs.readFileSync(dest, 'utf8'), 'name: keep-me\n');
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
+test('init keeps the on-disk migrations directory spelling in the workflow path', () => {
+  const project = tempProject();
+  try {
+    writeMigrations(project, path.join('Supabase', 'Migrations'));
+    const r = run(['init', '--dry-run'], project);
+    assert.equal(r.status, 0, (r.stderr || '') + (r.stdout || ''));
+    const yaml = r.stdout || '';
+    const names = fs.readdirSync(project);
+    const supabase = names.find((name) => name.toLowerCase() === 'supabase');
+    assert.ok(supabase, 'expected a supabase directory');
+    const nested = fs.readdirSync(path.join(project, supabase));
+    const migrations = nested.find((name) => name.toLowerCase() === 'migrations');
+    assert.ok(migrations, 'expected a migrations directory');
+    assert.match(yaml, new RegExp('path: ' + supabase + '/' + migrations + '\\s*$', 'm'));
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
 });
 
 test('package.json has no install hook that would run init automatically', () => {

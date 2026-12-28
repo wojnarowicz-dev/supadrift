@@ -5,6 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { t } = require('./lang');
 
 const CHECKOUT_SHA = 'd23441a48e516b6c34aea4fa41551a30e30af803';
 const SETUP_NODE_SHA = '249970729cb0ef3589644e2896645e5dc5ba9c38';
@@ -18,27 +19,43 @@ function workflowPath(cwd) {
   return path.join(cwd, ...WORKFLOW_REL_PARTS);
 }
 
-function isDirectory(abs) {
+function listDirNames(abs) {
   try {
-    return fs.statSync(abs).isDirectory();
+    return fs.readdirSync(abs, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
   } catch {
-    return false;
+    return [];
   }
+}
+
+/**
+ * Return the on-disk directory name for `wanted`.
+ * Prefer an exact match, then a case-insensitive match so Windows and
+ * default macOS volumes keep the committed spelling for Linux CI.
+ */
+function findDirName(abs, wanted) {
+  const names = listDirNames(abs);
+  const exact = names.find((name) => name === wanted);
+  if (exact) return exact;
+  const lower = String(wanted).toLowerCase();
+  return names.find((name) => name.toLowerCase() === lower) || null;
 }
 
 /**
  * Read-only detection of the migrations directory.
  * Prefer supabase/migrations, then a top-level migrations folder.
- * Paths returned for YAML always use `/`, including on Windows.
+ * Paths returned for YAML always use `/`, including on Windows, and keep
+ * the spelling stored on disk.
  */
 function detectMigrationsDir(cwd) {
-  const candidates = [
-    path.join('supabase', 'migrations'),
-    'migrations',
-  ];
-  for (const rel of candidates) {
-    if (isDirectory(path.join(cwd, rel))) return posixRel(rel);
+  const supabase = findDirName(cwd, 'supabase');
+  if (supabase) {
+    const migrations = findDirName(path.join(cwd, supabase), 'migrations');
+    if (migrations) return posixRel(supabase + '/' + migrations);
   }
+  const top = findDirName(cwd, 'migrations');
+  if (top) return posixRel(top);
   return 'supabase/migrations';
 }
 
@@ -78,7 +95,14 @@ function renderWorkflow(migrationsDir) {
   ].join('\n');
 }
 
-function parseInitArgs(argv) {
+function exitError(msg) {
+  const err = new Error(msg);
+  err.supadriftExit = 2;
+  return err;
+}
+
+function parseInitArgs(argv, lang) {
+  const language = lang === 'pl' ? 'pl' : 'en';
   const o = { dryRun: false, force: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -88,27 +112,37 @@ function parseInitArgs(argv) {
     if (a === '--lang') {
       const v = argv[i + 1];
       if (v === undefined || String(v).startsWith('-')) {
-        const err = new Error('option --lang requires a value (en or pl)');
-        err.supadriftExit = 2;
-        throw err;
+        throw exitError(t(language, 'langNeedsValue'));
       }
       i += 1;
       continue;
     }
     if (typeof a === 'string' && a.startsWith('--lang=')) continue;
     if (typeof a === 'string' && a.startsWith('-')) {
-      const err = new Error('unknown option: ' + a.split('=')[0]);
-      err.supadriftExit = 2;
-      throw err;
+      throw exitError(t(language, 'unknownOption', a.split('=')[0]));
     }
-    const err = new Error('unexpected positional argument: (content omitted)');
-    err.supadriftExit = 2;
-    throw err;
+    throw exitError(t(language, 'unexpectedPositional'));
   }
   return o;
 }
 
-function initHelp() {
+function initHelp(lang) {
+  if (lang === 'pl') {
+    return [
+      'supadrift init — zapisz workflow GitHub Actions dla tego repozytorium',
+      '',
+      'UŻYCIE',
+      '  supadrift init [--dry-run] [--force]',
+      '',
+      'OPCJE',
+      '  --dry-run    wypisz workflow na stdout i nic nie zapisuj',
+      '  --force      nadpisz .github/workflows/supadrift.yml, jeśli istnieje',
+      '  -h, --help   ta pomoc',
+      '',
+      'Sprawdza bieżący katalog pod kątem supabase/migrations albo migrations,',
+      'gdy pierwszego folderu nie ma. Nie uruchamia się przy instalacji.',
+    ].join('\n');
+  }
   return [
     'supadrift init — write a GitHub Actions workflow for this repository',
     '',
@@ -127,14 +161,15 @@ function initHelp() {
 
 /**
  * @param {string[]} argv arguments after `init`
- * @param {{ cwd?: string }} [opts]
+ * @param {{ cwd?: string, lang?: string }} [opts]
  * @returns {number} exit code
  */
 function runInit(argv, opts) {
   const cwd = (opts && opts.cwd) || process.cwd();
-  const parsed = parseInitArgs(argv || []);
+  const lang = opts && opts.lang === 'pl' ? 'pl' : 'en';
+  const parsed = parseInitArgs(argv || [], lang);
   if (parsed.help) {
-    process.stdout.write(initHelp() + '\n');
+    process.stdout.write(initHelp(lang) + '\n');
     return 0;
   }
 
@@ -148,16 +183,12 @@ function runInit(argv, opts) {
   }
 
   if (fs.existsSync(dest) && !parsed.force) {
-    const err = new Error(
-      '.github/workflows/supadrift.yml already exists. Re-run with --force to overwrite.'
-    );
-    err.supadriftExit = 2;
-    throw err;
+    throw exitError(t(lang, 'initExists'));
   }
 
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.writeFileSync(dest, yaml, { encoding: 'utf8' });
-  process.stdout.write('Wrote .github/workflows/supadrift.yml\n');
+  process.stdout.write(t(lang, 'initWrote') + '\n');
   return 0;
 }
 
