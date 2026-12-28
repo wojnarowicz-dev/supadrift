@@ -465,9 +465,11 @@ function onCreateTable(st, ctx, i) {
     existingTable.declared = true;
     existingTable.columns = mergeColumnNames(existingTable.columns, columns);
     existingTable.inheritsFrom = mergeColumnNames(existingTable.inheritsFrom, inheritsFrom);
+    snapshotInheritedColumns(ctx, existingTable);
     return;
   }
-  ctx.tables.set(key, {
+  /** @type {TableRecord} */
+  const created = {
     key, schema, name: qn.name,
     // CREATE TABLE does not enable RLS and does not set FORCE. Neither of
     // these states appears on its own — it must be stated explicitly in a migration.
@@ -482,7 +484,9 @@ function onCreateTable(st, ctx, i) {
     ops: [],
     columns,
     inheritsFrom,
-  });
+  };
+  ctx.tables.set(key, created);
+  snapshotInheritedColumns(ctx, created);
 }
 
 /**
@@ -588,22 +592,50 @@ function resolveInheritedColumns(tables) {
     for (const tbl of tables.values()) {
       for (const parentKey of tbl.inheritsFrom || []) {
         const parent = tables.get(parentKey);
-        if (!parent) {
+        if (!parentColumnsComplete(parent)) {
           if (!tbl.columnsUnknown) {
             tbl.columnsUnknown = true;
             changed = true;
           }
           continue;
         }
-        if (parent.columnsUnknown && !tbl.columnsUnknown) {
-          tbl.columnsUnknown = true;
-          changed = true;
-        }
         const before = (tbl.columns || []).length;
-        tbl.columns = mergeColumnNames(tbl.columns, parent.columns);
+        tbl.columns = mergeColumnNames(tbl.columns, parent && parent.columns);
         if ((tbl.columns || []).length !== before) changed = true;
       }
     }
+  }
+}
+
+/**
+ * A parent is a complete column source only when CREATE TABLE recorded its
+ * columns. A GRANT/ALTER-only record, or CREATE TABLE AS, is incomplete.
+ *
+ * @param {TableRecord | undefined} parent
+ * @returns {boolean}
+ */
+function parentColumnsComplete(parent) {
+  if (!parent || !parent.declared || parent.columnsUnknown) return false;
+  if ((parent.columns || []).length > 0) return true;
+  return (parent.inheritsFrom || []).length > 0;
+}
+
+/**
+ * Copy the parent's columns at child creation time. LIKE is a snapshot, so a
+ * later drop and recreate of the parent must not erase columns already copied.
+ *
+ * @param {ApplyCtx} ctx
+ * @param {TableRecord} tbl
+ * @returns {void}
+ */
+function snapshotInheritedColumns(ctx, tbl) {
+  for (const parentKey of tbl.inheritsFrom || []) {
+    const parent = ctx.tables.get(parentKey);
+    if (!parentColumnsComplete(parent)) {
+      tbl.columnsUnknown = true;
+      continue;
+    }
+    tbl.columns = mergeColumnNames(tbl.columns, parent && parent.columns);
   }
 }
 

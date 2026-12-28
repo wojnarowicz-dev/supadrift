@@ -621,6 +621,46 @@ test('RLS audit: pure public INSERT WITH CHECK (true) is a warning unless SELECT
   fs.rmSync(updateOpen, { recursive: true, force: true });
 });
 
+test('RLS audit: LIKE child of a GRANT-only parent keeps INSERT WITH CHECK (true) as an error', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_grantparent.sql': [
+      'GRANT SELECT ON TABLE public.posts TO authenticated;',
+      'CREATE TABLE public.posts_copy (LIKE public.posts INCLUDING ALL);',
+      'ALTER TABLE public.posts_copy ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_copy_insert" ON public.posts_copy FOR INSERT TO anon WITH CHECK (true);',
+    ].join('\n'),
+  });
+  try {
+    const audit = auditRlsMigrations(dir);
+    const finding = audit.findings.find((f) => /posts_copy_insert/.test(f.object || ''));
+    assert.ok(finding, JSON.stringify(audit.findings, null, 2));
+    assert.deepStrictEqual({ level: finding.level }, { level: 'error' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('RLS audit: LIKE child keeps a copied tenant column after the parent is recreated without it', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_recreate.sql': [
+      'CREATE TABLE public.posts (id uuid PRIMARY KEY, user_id uuid, body text);',
+      'CREATE TABLE public.posts_copy (LIKE public.posts INCLUDING ALL);',
+      'DROP TABLE public.posts;',
+      'CREATE TABLE public.posts (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.posts_copy ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_copy_insert" ON public.posts_copy FOR INSERT TO anon WITH CHECK (true);',
+    ].join('\n'),
+  });
+  try {
+    const audit = auditRlsMigrations(dir);
+    const finding = audit.findings.find((f) => /posts_copy_insert/.test(f.object || ''));
+    assert.ok(finding, JSON.stringify(audit.findings, null, 2));
+    assert.deepStrictEqual({ level: finding.level }, { level: 'error' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('RLS audit: missing SET search_path stays an error; explicit SET search_path without pg_temp is a warning', () => {
   const missing = makeTempMigrations({
     '20260101000000_missing.sql': [
