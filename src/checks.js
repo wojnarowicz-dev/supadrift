@@ -55,6 +55,10 @@ const CHECK_FLAGS = [...new Set(CHECKS.map((c) => c.flag).filter(Boolean))].sort
  * out by hand next to the summary, which is the third hand-written copy of the
  * list above.
  */
+/**
+ * @param {Record<string, unknown>} results
+ * @returns {number}
+ */
 function switchedOff(results) {
   return CHECKS.filter((c) => results[c.key] === null || results[c.key] === undefined).length;
 }

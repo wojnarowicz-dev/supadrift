@@ -28,17 +28,58 @@ const {
   readQualifiedName, argTypesFromTokens, splitTopLevel, sigKey, sigText, skipParens, readType,
 } = require('./signature');
 const { normalizeExpr } = require('./expr');
+const { errorMessage, errorCode, taggedError } = require('./errors');
+
+/** @typedef {import('./types').Token} Token */
+/** @typedef {import('./types').TokenIssue} TokenIssue */
+/** @typedef {import('./types').Statement} Statement */
+/** @typedef {import('./types').FunctionRecord} FunctionRecord */
+/** @typedef {import('./types').TableRecord} TableRecord */
+/** @typedef {import('./types').PolicyRecord} PolicyRecord */
+/** @typedef {import('./types').TriggerRecord} TriggerRecord */
+/** @typedef {import('./types').EventTriggerRecord} EventTriggerRecord */
+/** @typedef {import('./types').ModelNote} ModelNote */
+/** @typedef {import('./types').ExpectedImage} ExpectedImage */
+/** @typedef {import('./types').AclPriv} AclPriv */
+/** @typedef {import('./types').Touch} Touch */
+/** @typedef {import('./types').FunctionSetting} FunctionSetting */
+/** @typedef {import('./types').TableGrantOp} TableGrantOp */
+/** @typedef {import('./errors').SupadriftError} SupadriftError */
+
+/**
+ * @typedef {{
+ *   file: string,
+ *   sql: string,
+ *   functions: Map<string, FunctionRecord>,
+ *   tables: Map<string, TableRecord>,
+ *   policies: Map<string, PolicyRecord>,
+ *   triggers: Map<string, TriggerRecord>,
+ *   eventTriggers: Map<string, EventTriggerRecord>,
+ *   notes: ModelNote[],
+ *   stats: ExpectedImage['stats'],
+ *   schemas: string[]
+ * }} ApplyCtx
+ */
+
+/**
+ * @typedef {{ schema: string | null, name: string, argtypes: string[] | null }} ObjectTarget
+ */
 
 const OWNER = '__owner__'; // owner: always present on both sides; we do not compare it
 
-/** An error after which a report must not be printed. Exit code 2, not 0 and not 1. */
+/**
+ * @param {string} msg
+ * @returns {SupadriftError}
+ */
 function fatal(msg) {
-  const e = new Error(msg);
-  e.supadriftExit = 2;
-  e.supadriftFatal = true;
-  return e;
+  return taggedError(msg, 2, true);
 }
 
+/**
+ * @param {string} migrationsDir
+ * @param {{ asOf?: string | null, schemas?: string[], lang?: string }} [opts]
+ * @returns {ExpectedImage}
+ */
 function buildExpected(migrationsDir, opts = {}) {
   const asOf = opts.asOf || null;
   const schemas = opts.schemas || ['public'];
@@ -55,7 +96,7 @@ function buildExpected(migrationsDir, opts = {}) {
       .filter((f) => f.toLowerCase().endsWith('.sql'))
       .sort();
   } catch (e) {
-    throw fatal(t(lang, 'migrationsUnreadable', migrationsDir, e.message));
+    throw fatal(t(lang, 'migrationsUnreadable', migrationsDir, errorMessage(e)));
   }
 
   if (all.length === 0) {
@@ -67,16 +108,23 @@ function buildExpected(migrationsDir, opts = {}) {
     throw fatal(t(lang, 'asOfFiltersAll', asOf, all.length));
   }
 
+  /** @type {Map<string, FunctionRecord>} */
   const functions = new Map();
+  /** @type {Map<string, TableRecord>} */
   const tables = new Map();
+  /** @type {Map<string, PolicyRecord>} */
   const policies = new Map();
+  /** @type {Map<string, TriggerRecord>} */
   const triggers = new Map();
+  /** @type {Map<string, EventTriggerRecord>} */
   const eventTriggers = new Map();
+  /** @type {ModelNote[]} */
   const notes = [];
   const stats = {
     statements: 0, creates: 0, drops: 0, grants: 0, revokes: 0, tables: 0, policies: 0,
   };
 
+  /** @type {{ file: string, kind: string, text: string }[]} */
   const damaged = [];
 
   for (const file of files) {
@@ -86,7 +134,7 @@ function buildExpected(migrationsDir, opts = {}) {
     } catch (e) {
       // EACCES, EISDIR, the file disappeared mid-run — each of these means we
       // DID NOT READ this migration. Skipping it silently would falsify the result.
-      damaged.push({ file, kind: 'nie-do-odczytania', text: e.code || e.message });
+      damaged.push({ file, kind: 'nie-do-odczytania', text: errorCode(e) || errorMessage(e) });
       continue;
     }
 
@@ -97,12 +145,14 @@ function buildExpected(migrationsDir, opts = {}) {
       continue;
     }
 
+    /** @type {TokenIssue[]} */
     const issues = [];
+    /** @type {Statement[]} */
     let stmts;
     try {
       stmts = splitStatements(sql, issues);
     } catch (e) {
-      damaged.push({ file, kind: 'blad-tokenizacji', text: e.message });
+      damaged.push({ file, kind: 'blad-tokenizacji', text: errorMessage(e) });
       continue;
     }
     for (const it of issues) {
@@ -134,9 +184,14 @@ function buildExpected(migrationsDir, opts = {}) {
   return { functions, tables, policies, triggers, eventTriggers, notes, files, stats };
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ */
 function applyStatement(st, ctx) {
   const t = st.tokens;
-  const w = (i) => (t[i] && t[i].t === 'word' && !t[i].q ? t[i].v : null);
+  /** @param {number} i */
+  const w = (i) => (t[i] && t[i]?.t === 'word' && !t[i]?.q ? t[i]?.v : null);
   const head = w(0);
 
   if (head === 'create') return onCreate(st, ctx);
@@ -159,27 +214,42 @@ function applyStatement(st, ctx) {
   return undefined;
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {string} kind
+ * @param {string} text
+ * @returns {ModelNote}
+ */
 function note(st, ctx, kind, text) {
   return { file: ctx.file, line: st.line, kind, text };
 }
 
 // --- CREATE FUNCTION --------------------------------------------------------
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ */
 function onCreate(st, ctx) {
   const t = st.tokens;
   let i = 1;
-  if (t[i] && t[i].v === 'or' && t[i + 1] && t[i + 1].v === 'replace') i += 2;
-  while (t[i] && t[i].t === 'word' && !t[i].q
-    && ['temp', 'temporary', 'global', 'local', 'unlogged'].includes(t[i].v)) i++;
+  if (t[i] && t[i]?.v === 'or' && t[i + 1] && t[i + 1]?.v === 'replace') i += 2;
+  for (;;) {
+    const tempTok = t[i];
+    if (!tempTok || tempTok.t !== 'word' || tempTok.q
+      || !['temp', 'temporary', 'global', 'local', 'unlogged'].includes(tempTok.v)) break;
+    i++;
+  }
 
-  const kindWord = t[i] && t[i].t === 'word' && !t[i].q ? t[i].v : null;
+  const kindWord = t[i] && t[i]?.t === 'word' && !t[i]?.q ? t[i]?.v : null;
   if (kindWord === 'table') return onCreateTable(st, ctx, i + 1);
   if (kindWord === 'policy') return onCreatePolicy(st, ctx, i + 1);
   if (kindWord === 'trigger') return onCreateTrigger(st, ctx, i + 1, false);
-  if (kindWord === 'constraint' && t[i + 1] && t[i + 1].v === 'trigger') {
+  if (kindWord === 'constraint' && t[i + 1] && t[i + 1]?.v === 'trigger') {
     return onCreateTrigger(st, ctx, i + 2, true);
   }
-  if (kindWord === 'event' && t[i + 1] && t[i + 1].v === 'trigger') {
+  if (kindWord === 'event' && t[i + 1] && t[i + 1]?.v === 'trigger') {
     return onCreateEventTrigger(st, ctx, i + 2);
   }
   if (kindWord !== 'function' && kindWord !== 'procedure') return;
@@ -189,8 +259,9 @@ function onCreate(st, ctx) {
   if (!qn) return;
   i = qn.next;
 
+  /** @type {string[]} */
   let argtypes = [];
-  if (t[i] && t[i].t === 'punct' && t[i].v === '(') {
+  if (t[i] && t[i]?.t === 'punct' && t[i]?.v === '(') {
     const end = skipParens(t, i);
     argtypes = argTypesFromTokens(t.slice(i + 1, end - 1));
     i = end;
@@ -202,7 +273,8 @@ function onCreate(st, ctx) {
   const body = readBody(t);
   const securityDefiner = findSeq(t, i, ['security', 'definer']) !== -1;
   const settings = readFunctionSettings(t, i);
-  const searchPath = settings.has('search_path') ? settings.get('search_path').values : null;
+  const searchPathSetting = settings.get('search_path');
+  const searchPath = searchPathSetting ? searchPathSetting.values : null;
   ctx.stats.creates++;
 
   const existing = ctx.functions.get(key);
@@ -246,6 +318,10 @@ function onCreate(st, ctx) {
   });
 }
 
+/**
+ * @param {boolean} [grantOption]
+ * @returns {AclPriv}
+ */
 function mkPriv(grantOption = false) {
   return { execute: true, grantOption };
 }
@@ -256,12 +332,17 @@ function mkPriv(grantOption = false) {
  * at CREATE TRIGGER, not on every trigger firing — missing grants are the
  * normal state there, and reporting them would be a false alarm.
  */
+/**
+ * @param {Token[]} t
+ * @param {number} from
+ * @returns {string | null}
+ */
 function readReturns(t, from) {
   const idx = findWord(t, from, 'returns');
   if (idx === -1) return null;
   let k = idx + 1;
-  if (t[k] && t[k].t === 'word' && !t[k].q && t[k].v === 'setof') k++;
-  if (t[k] && t[k].t === 'word' && !t[k].q && t[k].v === 'table') return 'table';
+  if (t[k] && t[k]?.t === 'word' && !t[k]?.q && t[k]?.v === 'setof') k++;
+  if (t[k] && t[k]?.t === 'word' && !t[k]?.q && t[k]?.v === 'table') return 'table';
   const rt = readType(t, k);
   return rt ? rt.type : null;
 }
@@ -271,26 +352,35 @@ function readReturns(t, from) {
  * We care mainly about search_path, because in a SECURITY DEFINER function
  * it decides whose objects the code running with the owner's privileges will see.
  */
+/**
+ * @param {Token[]} t
+ * @param {number} from
+ * @returns {Map<string, FunctionSetting>}
+ */
 function readFunctionSettings(t, from) {
+  /** @type {Map<string, FunctionSetting>} */
   const settings = new Map();
   let depth = 0;
   for (let i = from; i < t.length; i++) {
-    if (t[i].t === 'punct') {
-      if (t[i].v === '(') depth++;
-      else if (t[i].v === ')') depth--;
+    const tok = t[i];
+    if (!tok) continue;
+    if (tok.t === 'punct') {
+      if (tok.v === '(') depth++;
+      else if (tok.v === ')') depth--;
       continue;
     }
     if (depth !== 0) continue;
-    if (t[i].t !== 'word' || t[i].q || t[i].v !== 'set') continue;
+    if (tok.t !== 'word' || tok.q || tok.v !== 'set') continue;
 
     const nameTok = t[i + 1];
     if (!nameTok || nameTok.t !== 'word') continue;
     const name = nameTok.q ? nameTok.v : nameTok.v.toLowerCase();
 
     let k = i + 2;
-    if (t[k] && ((t[k].t === 'punct' && t[k].v === '=') || (t[k].t === 'word' && t[k].v === 'to'))) {
+    const eq = t[k];
+    if (eq && ((eq.t === 'punct' && eq.v === '=') || (eq.t === 'word' && eq.v === 'to'))) {
       k++;
-    } else if (t[k] && t[k].t === 'word' && t[k].v === 'from' && t[k + 1] && t[k + 1].v === 'current') {
+    } else if (eq && eq.t === 'word' && eq.v === 'from' && t[k + 1] && t[k + 1]?.v === 'current') {
       settings.set(name, { values: null, fromCurrent: true });
       i = k + 1;
       continue;
@@ -298,13 +388,14 @@ function readFunctionSettings(t, from) {
       continue;
     }
 
+    /** @type {string[]} */
     const values = [];
     for (;;) {
       const v = t[k];
       if (!v || (v.t !== 'word' && v.t !== 'str' && v.t !== 'num')) break;
       values.push(String(v.v).toLowerCase());
       k++;
-      if (t[k] && t[k].t === 'punct' && t[k].v === ',') { k++; continue; }
+      if (t[k] && t[k]?.t === 'punct' && t[k]?.v === ',') { k++; continue; }
       break;
     }
     if (values.length) settings.set(name, { values, fromCurrent: false });
@@ -314,11 +405,16 @@ function readFunctionSettings(t, from) {
 }
 
 /** Function body — needed only to build the SQL call graph. */
+/**
+ * @param {Token[]} t
+ * @returns {string | null}
+ */
 function readBody(t) {
   const d = t.find((x) => x.t === 'dollar');
   if (d) return d.v;
   const asIdx = findWord(t, 0, 'as');
-  if (asIdx !== -1 && t[asIdx + 1] && t[asIdx + 1].t === 'str') return t[asIdx + 1].v;
+  const asTok = asIdx !== -1 ? t[asIdx + 1] : undefined;
+  if (asTok && asTok.t === 'str') return asTok.v;
   return null;
 }
 
@@ -335,22 +431,33 @@ function readBody(t) {
 // whoever created the table — usually the `postgres` role, which runs
 // migrations and more than one maintenance job.
 
+/**
+ * @param {string | null | undefined} schema
+ * @param {string} name
+ * @returns {string}
+ */
 function tableKey(schema, name) {
   return (schema || 'public') + '.' + name;
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onCreateTable(st, ctx, i) {
   const t = st.tokens;
-  if (t[i] && t[i].v === 'if' && t[i + 1] && t[i + 1].v === 'not'
-    && t[i + 2] && t[i + 2].v === 'exists') i += 3;
+  if (t[i] && t[i]?.v === 'if' && t[i + 1] && t[i + 1]?.v === 'not'
+    && t[i + 2] && t[i + 2]?.v === 'exists') i += 3;
 
   const qn = readQualifiedName(t, i);
   if (!qn) return;
   const schema = qn.schema || 'public';
   const key = tableKey(schema, qn.name);
   ctx.stats.tables++;
-  if (ctx.tables.has(key)) {
-    ctx.tables.get(key).declared = true;
+  const existingTable = ctx.tables.get(key);
+  if (existingTable) {
+    existingTable.declared = true;
     return;
   }
   ctx.tables.set(key, {
@@ -369,6 +476,12 @@ function onCreateTable(st, ctx, i) {
   });
 }
 
+/**
+ * @param {ApplyCtx} ctx
+ * @param {string | null | undefined} schema
+ * @param {string} name
+ * @returns {TableRecord}
+ */
 function ensureTable(ctx, schema, name) {
   const key = tableKey(schema, name);
   let tb = ctx.tables.get(key);
@@ -384,15 +497,20 @@ function ensureTable(ctx, schema, name) {
   return tb;
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onAlterTable(st, ctx, i) {
   const t = st.tokens;
-  if (t[i] && t[i].v === 'if' && t[i + 1] && t[i + 1].v === 'exists') i += 2;
-  if (t[i] && t[i].t === 'word' && t[i].v === 'only') i++;
+  if (t[i] && t[i]?.v === 'if' && t[i + 1] && t[i + 1]?.v === 'exists') i += 2;
+  if (t[i] && t[i]?.t === 'word' && t[i]?.v === 'only') i++;
 
   const qn = readQualifiedName(t, i);
   if (!qn) return;
   i = qn.next;
-  if (t[i] && t[i].t === 'punct' && t[i].v === '*') i++;
+  if (t[i] && t[i]?.t === 'punct' && t[i]?.v === '*') i++;
 
   const schema = qn.schema || 'public';
 
@@ -440,13 +558,24 @@ function onAlterTable(st, ctx, i) {
   else if (force !== -1) { tb.force = true; tb.touched.push(mark(ctx, st, 'force rls')); }
 }
 
+/**
+ * @param {ApplyCtx} ctx
+ * @param {Statement} st
+ * @param {string} kind
+ * @returns {Touch}
+ */
 function mark(ctx, st, kind) {
   return { file: ctx.file, line: st.line, kind };
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onDropTable(st, ctx, i) {
   const t = st.tokens;
-  if (t[i] && t[i].v === 'if' && t[i + 1] && t[i + 1].v === 'exists') i += 2;
+  if (t[i] && t[i]?.v === 'if' && t[i + 1] && t[i + 1]?.v === 'exists') i += 2;
   const list = readObjectList(t, i);
   for (const tgt of list.items) {
     const key = tableKey(tgt.schema || 'public', tgt.name);
@@ -467,25 +596,47 @@ function onDropTable(st, ctx, i) {
 //   FOR  -> ALL
 //   TO   -> public      (that is EVERY role, including anon)
 
+/**
+ * @param {PolicyRecord} p
+ * @returns {string}
+ */
 function policyTableKey(p) {
   return p.schema + '.' + p.table;
 }
 
+/**
+ * @param {string} schema
+ * @param {string} table
+ * @param {string} name
+ * @returns {string}
+ */
 function policyKey(schema, table, name) {
   return schema + '.' + table + ':' + name;
 }
 
+/**
+ * @param {ApplyCtx} ctx
+ * @param {Token | undefined} from
+ * @param {Token | undefined} to
+ * @returns {string | null}
+ */
 function rawBetween(ctx, from, to) {
   if (!ctx.sql || !from || !to) return null;
   return ctx.sql.slice(from.pos, to.pos).trim();
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onCreatePolicy(st, ctx, i) {
   const t = st.tokens;
-  if (!t[i] || t[i].t !== 'word') return;
-  const name = t[i].q ? t[i].v : t[i].v;
+  const nameTok = t[i];
+  if (!nameTok || nameTok.t !== 'word') return;
+  const name = nameTok.v;
   i++;
-  if (!t[i] || t[i].t !== 'word' || t[i].v !== 'on') return;
+  if (!t[i] || t[i]?.t !== 'word' || t[i]?.v !== 'on') return;
   i++;
   const qn = readQualifiedName(t, i);
   if (!qn) return;
@@ -512,38 +663,48 @@ function onCreatePolicy(st, ctx, i) {
 
 const POLICY_CLAUSE_STOP = ['using', 'with'];
 
+/**
+ * @param {Token[]} t
+ * @param {number} i
+ * @param {ApplyCtx} ctx
+ * @param {PolicyRecord} pol
+ */
 function readPolicyClauses(t, i, ctx, pol) {
   while (i < t.length) {
     const tk = t[i];
-    if (tk.t !== 'word' || tk.q) { i++; continue; }
+    if (!tk || tk.t !== 'word' || tk.q) { i++; continue; }
 
-    if (tk.v === 'as' && t[i + 1] && t[i + 1].t === 'word') {
-      pol.permissive = t[i + 1].v !== 'restrictive';
+    if (tk.v === 'as' && t[i + 1] && t[i + 1]?.t === 'word') {
+      pol.permissive = t[i + 1]?.v !== 'restrictive';
       i += 2; continue;
     }
-    if (tk.v === 'for' && t[i + 1] && t[i + 1].t === 'word') {
-      pol.cmd = t[i + 1].v;
+    if (tk.v === 'for' && t[i + 1] && t[i + 1]?.t === 'word') {
+      const cmdTok = t[i + 1];
+      if (cmdTok) pol.cmd = cmdTok.v;
       i += 2; continue;
     }
-    if (tk.v === 'rename' && t[i + 1] && t[i + 1].v === 'to') {
+    if (tk.v === 'rename' && t[i + 1] && t[i + 1]?.v === 'to') {
       i += 2; continue; // handled separately in onAlterPolicy
     }
     if (tk.v === 'to') {
       let end = i + 1;
-      while (end < t.length && !(t[end].t === 'word' && !t[end].q
-        && POLICY_CLAUSE_STOP.includes(t[end].v))) end++;
+      while (end < t.length) {
+        const stop = t[end];
+        if (stop && stop.t === 'word' && !stop.q && POLICY_CLAUSE_STOP.includes(stop.v)) break;
+        end++;
+      }
       const roles = readRoleList(t.slice(i + 1, end));
       if (roles.length) pol.roles = roles;
       i = end; continue;
     }
-    if (tk.v === 'using' && t[i + 1] && t[i + 1].t === 'punct' && t[i + 1].v === '(') {
+    if (tk.v === 'using' && t[i + 1] && t[i + 1]?.t === 'punct' && t[i + 1]?.v === '(') {
       const end = skipParens(t, i + 1);
       pol.using = normalizeExpr(t.slice(i + 2, end - 1));
       pol.usingRaw = rawBetween(ctx, t[i + 2], t[end - 1]);
       i = end; continue;
     }
-    if (tk.v === 'with' && t[i + 1] && t[i + 1].t === 'word' && t[i + 1].v === 'check'
-      && t[i + 2] && t[i + 2].t === 'punct' && t[i + 2].v === '(') {
+    if (tk.v === 'with' && t[i + 1] && t[i + 1]?.t === 'word' && t[i + 1]?.v === 'check'
+      && t[i + 2] && t[i + 2]?.t === 'punct' && t[i + 2]?.v === '(') {
       const end = skipParens(t, i + 2);
       pol.check = normalizeExpr(t.slice(i + 3, end - 1));
       pol.checkRaw = rawBetween(ctx, t[i + 3], t[end - 1]);
@@ -553,12 +714,18 @@ function readPolicyClauses(t, i, ctx, pol) {
   }
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onAlterPolicy(st, ctx, i) {
   const t = st.tokens;
-  if (!t[i] || t[i].t !== 'word') return;
-  const name = t[i].v;
+  const nameTok = t[i];
+  if (!nameTok || nameTok.t !== 'word') return;
+  const name = nameTok.v;
   i++;
-  if (!t[i] || t[i].v !== 'on') return;
+  if (!t[i] || t[i]?.v !== 'on') return;
   i++;
   const qn = readQualifiedName(t, i);
   if (!qn) return;
@@ -567,11 +734,12 @@ function onAlterPolicy(st, ctx, i) {
   const key = policyKey(schema, qn.name, name);
 
   const ren = findSeq(t, i, ['rename', 'to']);
-  if (ren !== -1 && t[ren + 2] && t[ren + 2].t === 'word') {
+  const renamed = ren !== -1 ? t[ren + 2] : undefined;
+  if (renamed && renamed.t === 'word') {
     const pol = ctx.policies.get(key);
     if (pol) {
       ctx.policies.delete(key);
-      pol.name = t[ren + 2].v;
+      pol.name = renamed.v;
       pol.key = policyKey(schema, qn.name, pol.name);
       pol.lastChangedIn = ctx.file;
       pol.lastChangedLine = st.line;
@@ -592,19 +760,26 @@ function onAlterPolicy(st, ctx, i) {
     };
     ctx.policies.set(key, pol);
   }
+  if (!pol) return;
   readPolicyClauses(t, i, ctx, pol);
   pol.lastChangedIn = ctx.file;
   pol.lastChangedLine = st.line;
   markTablePolicyChange(ctx, schema, qn.name, st);
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onDropPolicy(st, ctx, i) {
   const t = st.tokens;
-  if (t[i] && t[i].v === 'if' && t[i + 1] && t[i + 1].v === 'exists') i += 2;
-  if (!t[i] || t[i].t !== 'word') return;
-  const name = t[i].v;
+  if (t[i] && t[i]?.v === 'if' && t[i + 1] && t[i + 1]?.v === 'exists') i += 2;
+  const dropPolTok = t[i];
+  if (!dropPolTok || dropPolTok.t !== 'word') return;
+  const name = dropPolTok.v;
   i++;
-  if (!t[i] || t[i].v !== 'on') return;
+  if (!t[i] || t[i]?.v !== 'on') return;
   i++;
   const qn = readQualifiedName(t, i);
   if (!qn) return;
@@ -615,6 +790,12 @@ function onDropPolicy(st, ctx, i) {
   if (existed) markTablePolicyChange(ctx, qn.schema || 'public', qn.name, st);
 }
 
+/**
+ * @param {ApplyCtx} ctx
+ * @param {string} schema
+ * @param {string} table
+ * @param {Statement} st
+ */
 function markTablePolicyChange(ctx, schema, table, st) {
   const tb = ctx.tables.get(tableKey(schema, table));
   if (!tb) return;
@@ -624,19 +805,23 @@ function markTablePolicyChange(ctx, schema, table, st) {
 
 // --- DROP FUNCTION ----------------------------------------------------------
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ */
 function onDrop(st, ctx) {
   const t = st.tokens;
   let i = 1;
-  const kindWord = t[i] && t[i].t === 'word' ? t[i].v : null;
+  const kindWord = t[i] && t[i]?.t === 'word' ? t[i]?.v : null;
   if (kindWord === 'table') return onDropTable(st, ctx, i + 1);
   if (kindWord === 'policy') return onDropPolicy(st, ctx, i + 1);
   if (kindWord === 'trigger') return onDropTrigger(st, ctx, i + 1);
-  if (kindWord === 'event' && t[i + 1] && t[i + 1].v === 'trigger') {
+  if (kindWord === 'event' && t[i + 1] && t[i + 1]?.v === 'trigger') {
     return onDropEventTrigger(st, ctx, i + 2);
   }
   if (kindWord !== 'function' && kindWord !== 'procedure' && kindWord !== 'routine') return;
   i++;
-  if (t[i] && t[i].v === 'if' && t[i + 1] && t[i + 1].v === 'exists') i += 2;
+  if (t[i] && t[i]?.v === 'if' && t[i + 1] && t[i + 1]?.v === 'exists') i += 2;
 
   const targets = readObjectList(t, i);
   for (const tgt of targets.items) {
@@ -652,12 +837,18 @@ const PRIV_WORDS = new Set([
   'create', 'connect', 'temporary', 'temp', 'usage', 'set', 'alter', 'maintain',
 ]);
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ */
 function onGrantRevoke(st, ctx) {
   const t = st.tokens;
-  const isGrant = t[0].v === 'grant';
+  const head = t[0];
+  if (!head) return;
+  const isGrant = head.v === 'grant';
   let i = 1;
 
-  if (!isGrant && t[i] && t[i].v === 'grant' && t[i + 1] && t[i + 1].v === 'option' && t[i + 2] && t[i + 2].v === 'for') {
+  if (!isGrant && t[i] && t[i]?.v === 'grant' && t[i + 1] && t[i + 1]?.v === 'option' && t[i + 2] && t[i + 2]?.v === 'for') {
     i += 3;
   }
 
@@ -669,23 +860,25 @@ function onGrantRevoke(st, ctx) {
   let execute = false;
   let sawOtherPriv = false;
   for (let k = i; k < onIdx; k++) {
-    if (t[k].t !== 'word' || t[k].q) continue;
-    if (t[k].v === 'execute') execute = true;
-    else if (t[k].v === 'all') execute = true; // ALL [PRIVILEGES]
-    else if (t[k].v === 'privileges') continue;
-    else if (PRIV_WORDS.has(t[k].v)) sawOtherPriv = true;
+    const tok = t[k];
+    if (!tok || tok.t !== 'word' || tok.q) continue;
+    if (tok.v === 'execute') execute = true;
+    else if (tok.v === 'all') execute = true; // ALL [PRIVILEGES]
+    else if (tok.v === 'privileges') continue;
+    else if (PRIV_WORDS.has(tok.v)) sawOtherPriv = true;
   }
 
   i = onIdx + 1;
-  const objWord = t[i] && t[i].t === 'word' && !t[i].q ? t[i].v : null;
+  const objWord = t[i] && t[i]?.t === 'word' && !t[i]?.q ? t[i]?.v : null;
 
   // GRANT ... ON ALL {FUNCTIONS|TABLES|SEQUENCES} IN SCHEMA x — bulk,
   // not modelled. This must be checked BEFORE the table branch, otherwise
   // `on all tables in schema storage` would be taken as a table named "all".
-  if (objWord === 'all' && t[i + 1] && t[i + 1].t === 'word'
-    && ['functions', 'routines', 'procedures', 'tables', 'sequences'].includes(t[i + 1].v)) {
+  const bulkObj = t[i + 1];
+  if (objWord === 'all' && bulkObj && bulkObj.t === 'word'
+    && ['functions', 'routines', 'procedures', 'tables', 'sequences'].includes(bulkObj.v)) {
     ctx.notes.push(note(st, ctx, 'hurtowe',
-      (isGrant ? 'GRANT' : 'REVOKE') + ' ON ALL ' + t[i + 1].v.toUpperCase()
+      (isGrant ? 'GRANT' : 'REVOKE') + ' ON ALL ' + bulkObj.v.toUpperCase()
       + ' IN SCHEMA — obejmuje funkcje, ale nie jest modelowane wprost'));
     return;
   }
@@ -780,43 +973,60 @@ function onGrantRevoke(st, ctx) {
 
 const TRIGGER_EVENTS = new Set(['insert', 'update', 'delete', 'truncate']);
 
+/**
+ * @param {string} schema
+ * @param {string} table
+ * @param {string} name
+ * @returns {string}
+ */
 function triggerKey(schema, table, name) {
   return schema + '.' + table + ':' + name;
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ * @param {boolean} isConstraint
+ */
 function onCreateTrigger(st, ctx, i, isConstraint) {
   const t = st.tokens;
-  if (!t[i] || t[i].t !== 'word') return;
-  const name = t[i].v;
+  const trigNameTok = t[i];
+  if (!trigNameTok || trigNameTok.t !== 'word') return;
+  const name = trigNameTok.v;
   i++;
 
   let timing = null;
-  if (t[i] && t[i].t === 'word' && !t[i].q) {
-    if (t[i].v === 'before') { timing = 'before'; i++; }
-    else if (t[i].v === 'after') { timing = 'after'; i++; }
-    else if (t[i].v === 'instead' && t[i + 1] && t[i + 1].v === 'of') { timing = 'instead of'; i += 2; }
+  if (t[i] && t[i]?.t === 'word' && !t[i]?.q) {
+    if (t[i]?.v === 'before') { timing = 'before'; i++; }
+    else if (t[i]?.v === 'after') { timing = 'after'; i++; }
+    else if (t[i]?.v === 'instead' && t[i + 1] && t[i + 1]?.v === 'of') { timing = 'instead of'; i += 2; }
   }
 
+  /** @type {string[]} */
   const events = [];
+  /** @type {string[]} */
   const updateColumns = [];
   for (;;) {
-    if (!t[i] || t[i].t !== 'word' || t[i].q || !TRIGGER_EVENTS.has(t[i].v)) break;
-    const ev = t[i].v;
+    const evTok = t[i];
+    if (!evTok || evTok.t !== 'word' || evTok.q || !TRIGGER_EVENTS.has(evTok.v)) break;
+    const ev = evTok.v;
     events.push(ev);
     i++;
     // UPDATE OF col1, col2 — a restriction to columns. Skipping it would
     // report "the trigger is in both and the same" when in fact it fires differently.
-    if (ev === 'update' && t[i] && t[i].t === 'word' && !t[i].q && t[i].v === 'of') {
+    if (ev === 'update' && t[i] && t[i]?.t === 'word' && !t[i]?.q && t[i]?.v === 'of') {
       i++;
       for (;;) {
-        if (!t[i] || t[i].t !== 'word') break;
-        updateColumns.push(t[i].q ? t[i].v : t[i].v.toLowerCase());
+        const colTok = t[i];
+        if (!colTok || colTok.t !== 'word') break;
+        updateColumns.push(colTok.q ? colTok.v : colTok.v.toLowerCase());
         i++;
-        if (t[i] && t[i].t === 'punct' && t[i].v === ',') { i++; continue; }
+        if (t[i] && t[i]?.t === 'punct' && t[i]?.v === ',') { i++; continue; }
         break;
       }
     }
-    if (t[i] && t[i].t === 'word' && !t[i].q && t[i].v === 'or') { i++; continue; }
+    if (t[i] && t[i]?.t === 'word' && !t[i]?.q && t[i]?.v === 'or') { i++; continue; }
     break;
   }
 
@@ -832,14 +1042,17 @@ function onCreateTrigger(st, ctx, i, isConstraint) {
   const forIdx = findSeq(t, i, ['for']);
   if (forIdx !== -1) {
     let k = forIdx + 1;
-    if (t[k] && t[k].v === 'each') k++;
-    if (t[k] && t[k].t === 'word' && (t[k].v === 'row' || t[k].v === 'statement')) level = t[k].v;
+    if (t[k] && t[k]?.v === 'each') k++;
+    const levelTok = t[k];
+    if (levelTok && levelTok.t === 'word' && (levelTok.v === 'row' || levelTok.v === 'statement')) {
+      level = levelTok.v;
+    }
   }
 
   let when = null;
   let whenRaw = null;
   const whenIdx = findWord(t, i, 'when');
-  if (whenIdx !== -1 && t[whenIdx + 1] && t[whenIdx + 1].t === 'punct' && t[whenIdx + 1].v === '(') {
+  if (whenIdx !== -1 && t[whenIdx + 1] && t[whenIdx + 1]?.t === 'punct' && t[whenIdx + 1]?.v === '(') {
     const end = skipParens(t, whenIdx + 1);
     when = normalizeExpr(t.slice(whenIdx + 2, end - 1));
     whenRaw = rawBetween(ctx, t[whenIdx + 2], t[end - 1]);
@@ -849,7 +1062,7 @@ function onCreateTrigger(st, ctx, i, isConstraint) {
   let fn = null;
   if (execIdx !== -1) {
     let k = execIdx + 1;
-    if (t[k] && t[k].t === 'word' && (t[k].v === 'function' || t[k].v === 'procedure')) k++;
+    if (t[k] && t[k]?.t === 'word' && (t[k]?.v === 'function' || t[k]?.v === 'procedure')) k++;
     const f = readQualifiedName(t, k);
     if (f) fn = (f.schema || 'public') + '.' + f.name;
   }
@@ -865,11 +1078,17 @@ function onCreateTrigger(st, ctx, i, isConstraint) {
   });
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onDropTrigger(st, ctx, i) {
   const t = st.tokens;
-  if (t[i] && t[i].v === 'if' && t[i + 1] && t[i + 1].v === 'exists') i += 2;
-  if (!t[i] || t[i].t !== 'word') return;
-  const name = t[i].v;
+  if (t[i] && t[i]?.v === 'if' && t[i + 1] && t[i + 1]?.v === 'exists') i += 2;
+  const dropTrigTok = t[i];
+  if (!dropTrigTok || dropTrigTok.t !== 'word') return;
+  const name = dropTrigTok.v;
   const onIdx = findWord(t, i + 1, 'on');
   if (onIdx === -1) return;
   const qn = readQualifiedName(t, onIdx + 1);
@@ -877,21 +1096,30 @@ function onDropTrigger(st, ctx, i) {
   ctx.triggers.delete(triggerKey(qn.schema || 'public', qn.name, name));
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onCreateEventTrigger(st, ctx, i) {
   const t = st.tokens;
-  if (!t[i] || t[i].t !== 'word') return;
-  const name = t[i].v;
+  const etNameTok = t[i];
+  if (!etNameTok || etNameTok.t !== 'word') return;
+  const name = etNameTok.v;
   i++;
   const onIdx = findWord(t, i, 'on');
   if (onIdx === -1) return;
-  const event = t[onIdx + 1] && t[onIdx + 1].t === 'word' ? t[onIdx + 1].v : null;
+  const eventTok = t[onIdx + 1];
+  const event = eventTok && eventTok.t === 'word' ? eventTok.v : null;
 
+  /** @type {string[]} */
   const tags = [];
   const tagIdx = findSeq(t, onIdx, ['when', 'tag', 'in']);
-  if (tagIdx !== -1 && t[tagIdx + 3] && t[tagIdx + 3].v === '(') {
+  if (tagIdx !== -1 && t[tagIdx + 3] && t[tagIdx + 3]?.v === '(') {
     const end = skipParens(t, tagIdx + 3);
     for (const g of splitTopLevel(t.slice(tagIdx + 4, end - 1), ',')) {
-      if (g[0] && g[0].t === 'str') tags.push(String(g[0].v).toUpperCase());
+      const tagTok = g[0];
+      if (tagTok && tagTok.t === 'str') tags.push(String(tagTok.v).toUpperCase());
     }
   }
 
@@ -899,7 +1127,7 @@ function onCreateEventTrigger(st, ctx, i) {
   let fn = null;
   if (execIdx !== -1) {
     let k = execIdx + 1;
-    if (t[k] && t[k].t === 'word' && (t[k].v === 'function' || t[k].v === 'procedure')) k++;
+    if (t[k] && t[k]?.t === 'word' && (t[k]?.v === 'function' || t[k]?.v === 'procedure')) k++;
     const f = readQualifiedName(t, k);
     if (f) fn = (f.schema || 'public') + '.' + f.name;
   }
@@ -910,16 +1138,27 @@ function onCreateEventTrigger(st, ctx, i) {
   });
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onDropEventTrigger(st, ctx, i) {
   const t = st.tokens;
-  if (t[i] && t[i].v === 'if' && t[i + 1] && t[i + 1].v === 'exists') i += 2;
-  if (t[i] && t[i].t === 'word') ctx.eventTriggers.delete(t[i].v);
+  if (t[i] && t[i]?.v === 'if' && t[i + 1] && t[i + 1]?.v === 'exists') i += 2;
+  const dropName = t[i];
+  if (dropName && dropName.t === 'word') ctx.eventTriggers.delete(dropName.v);
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
 function onAlterEventTrigger(st, ctx, i) {
   const t = st.tokens;
-  if (!t[i] || t[i].t !== 'word') return;
-  const et = ctx.eventTriggers.get(t[i].v);
+  if (!t[i] || t[i]?.t !== 'word') return;
+  const et = ctx.eventTriggers.get(t[i]?.v);
   if (!et) return;
   if (findWord(t, i, 'disable') !== -1) et.enabled = 'D';
   else if (findSeq(t, i, ['enable', 'replica']) !== -1) et.enabled = 'R';
@@ -928,6 +1167,14 @@ function onAlterEventTrigger(st, ctx, i) {
 }
 
 /** ALTER TABLE t {ENABLE|DISABLE} [REPLICA|ALWAYS] TRIGGER {name|ALL|USER} */
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {string} schema
+ * @param {string} table
+ * @param {number} i
+ * @returns {boolean}
+ */
 function alterTableTrigger(st, ctx, schema, table, i) {
   const t = st.tokens;
   const trigIdx = findWord(t, i, 'trigger');
@@ -938,7 +1185,7 @@ function alterTableTrigger(st, ctx, schema, table, i) {
   else if (findSeq(t, i, ['enable', 'replica']) !== -1) state = 'R';
   else if (findSeq(t, i, ['enable', 'always']) !== -1) state = 'A';
 
-  const target = t[trigIdx + 1] && t[trigIdx + 1].t === 'word' ? t[trigIdx + 1].v : null;
+  const target = t[trigIdx + 1] && t[trigIdx + 1]?.t === 'word' ? t[trigIdx + 1]?.v : null;
   for (const [k, tr] of ctx.triggers) {
     if (tr.schema !== schema || tr.table !== table) continue;
     if (target === 'all' || target === 'user' || tr.name === target) tr.enabled = state;
@@ -969,33 +1216,52 @@ const TABLE_PRIVS = new Set([
 ]);
 
 /** Reads a privilege list, including optional column lists. */
+/**
+ * @param {Token[]} t
+ * @param {number} from
+ * @param {number} to
+ * @returns {{ items: { name: string, columns: string[] | null }[], all: boolean }}
+ */
 function readPrivileges(t, from, to) {
+  /** @type {{ name: string, columns: string[] | null }[]} */
   const items = [];
   let all = false;
   for (const grp of splitTopLevel(t.slice(from, to), ',')) {
     if (!grp.length) continue;
     let k = 0;
-    if (grp[k].t !== 'word' || grp[k].q) continue;
-    const name = grp[k].v;
+    const head = grp[k];
+    if (!head || head.t !== 'word' || head.q) continue;
+    const name = head.v;
     if (name === 'all') { all = true; continue; }
     if (name === 'privileges') continue;
     if (!TABLE_PRIVS.has(name)) continue;
     k++;
+    /** @type {string[] | null} */
     let columns = null;
-    if (grp[k] && grp[k].t === 'punct' && grp[k].v === '(') {
+    if (grp[k] && grp[k]?.t === 'punct' && grp[k]?.v === '(') {
       const end = skipParens(grp, k);
       columns = splitTopLevel(grp.slice(k + 1, end - 1), ',')
-        .map((g) => (g[0] && g[0].t === 'word' ? (g[0].q ? g[0].v : g[0].v.toLowerCase()) : null))
-        .filter(Boolean);
+        .map((g) => {
+          const col = g[0];
+          return col && col.t === 'word' ? (col.q ? col.v : col.v.toLowerCase()) : null;
+        })
+        .filter((col) => typeof col === 'string');
     }
     items.push({ name, columns });
   }
   return { items, all };
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {boolean} isGrant
+ * @param {number} onIdx
+ * @param {number} objStart
+ */
 function onTableGrantRevoke(st, ctx, isGrant, onIdx, objStart) {
   const t = st.tokens;
-  const privStart = isGrant ? 1 : (t[1] && t[1].v === 'grant' ? 4 : 1);
+  const privStart = isGrant ? 1 : (t[1] && t[1]?.v === 'grant' ? 4 : 1);
   const { items, all } = readPrivileges(t, privStart, onIdx);
   if (!all && !items.length) return;
 
@@ -1023,9 +1289,14 @@ function onTableGrantRevoke(st, ctx, isGrant, onIdx, objStart) {
 
 // --- ALTER ------------------------------------------------------------------
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ */
 function onAlter(st, ctx) {
   const t = st.tokens;
-  const w = (i) => (t[i] && t[i].t === 'word' && !t[i].q ? t[i].v : null);
+  /** @param {number} i */
+  const w = (i) => (t[i] && t[i]?.t === 'word' && !t[i]?.q ? t[i]?.v : null);
 
   if (w(1) === 'default' && w(2) === 'privileges') {
     ctx.notes.push(note(st, ctx, 'nieobslugiwane',
@@ -1041,8 +1312,9 @@ function onAlter(st, ctx) {
   const qn = readQualifiedName(t, i);
   if (!qn) return;
   i = qn.next;
+  /** @type {string[] | null} */
   let argtypes = null;
-  if (t[i] && t[i].t === 'punct' && t[i].v === '(') {
+  if (t[i] && t[i]?.t === 'punct' && t[i]?.v === '(') {
     const end = skipParens(t, i);
     argtypes = argTypesFromTokens(t.slice(i + 1, end - 1));
     i = end;
@@ -1058,7 +1330,8 @@ function onAlter(st, ctx) {
       const f = ctx.functions.get(key);
       if (!f) continue;
       for (const [name, val] of settings) f.settings.set(name, val);
-      if (settings.has('search_path')) f.searchPath = settings.get('search_path').values;
+      const sp = settings.get('search_path');
+      if (sp) f.searchPath = sp.values;
     }
     if (settings.has('search_path')) mutated = true;
   }
@@ -1081,11 +1354,17 @@ function onAlter(st, ctx) {
   }
   if (findSeq(t, i, ['security', 'definer']) !== -1) {
     mutated = true;
-    for (const key of keys) if (ctx.functions.get(key)) ctx.functions.get(key).securityDefiner = true;
+    for (const key of keys) {
+      const fn = ctx.functions.get(key);
+      if (fn) fn.securityDefiner = true;
+    }
   }
   if (findSeq(t, i, ['security', 'invoker']) !== -1) {
     mutated = true;
-    for (const key of keys) if (ctx.functions.get(key)) ctx.functions.get(key).securityDefiner = false;
+    for (const key of keys) {
+      const fn = ctx.functions.get(key);
+      if (fn) fn.securityDefiner = false;
+    }
   }
   if (mutated) {
     for (const key of keys) {
@@ -1106,6 +1385,10 @@ function onAlter(st, ctx) {
   }
 }
 
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ */
 function onDo(st, ctx) {
   const body = st.tokens.find((x) => x.t === 'dollar');
   if (!body) return;
@@ -1117,19 +1400,33 @@ function onDo(st, ctx) {
 
 // --- helpers ----------------------------------------------------------------
 
+/**
+ * @param {Token[]} t
+ * @param {number} from
+ * @param {string} word
+ * @returns {number}
+ */
 function findWord(t, from, word) {
   let depth = 0;
   for (let i = from; i < t.length; i++) {
-    if (t[i].t === 'punct') {
-      if (t[i].v === '(') depth++;
-      else if (t[i].v === ')') depth--;
+    const tok = t[i];
+    if (!tok) continue;
+    if (tok.t === 'punct') {
+      if (tok.v === '(') depth++;
+      else if (tok.v === ')') depth--;
       continue;
     }
-    if (depth === 0 && t[i].t === 'word' && !t[i].q && t[i].v === word) return i;
+    if (depth === 0 && tok.t === 'word' && !tok.q && tok.v === word) return i;
   }
   return -1;
 }
 
+/**
+ * @param {Token[]} t
+ * @param {number} from
+ * @param {string[]} words
+ * @returns {number}
+ */
 function findSeq(t, from, words) {
   for (let i = from; i + words.length <= t.length; i++) {
     let ok = true;
@@ -1142,21 +1439,27 @@ function findSeq(t, from, words) {
   return -1;
 }
 
-/** Object list: name[(arguments)] [, ...] */
+/**
+ * @param {Token[]} t
+ * @param {number} i
+ * @returns {{ items: ObjectTarget[], next: number }}
+ */
 function readObjectList(t, i) {
+  /** @type {ObjectTarget[]} */
   const items = [];
   for (;;) {
     const qn = readQualifiedName(t, i);
     if (!qn) break;
     i = qn.next;
+    /** @type {string[] | null} */
     let argtypes = null;
-    if (t[i] && t[i].t === 'punct' && t[i].v === '(') {
+    if (t[i] && t[i]?.t === 'punct' && t[i]?.v === '(') {
       const end = skipParens(t, i);
       argtypes = argTypesFromTokens(t.slice(i + 1, end - 1));
       i = end;
     }
     items.push({ schema: qn.schema, name: qn.name, argtypes });
-    if (t[i] && t[i].t === 'punct' && t[i].v === ',') { i++; continue; }
+    if (t[i] && t[i]?.t === 'punct' && t[i]?.v === ',') { i++; continue; }
     break;
   }
   return { items, next: i };
@@ -1164,21 +1467,40 @@ function readObjectList(t, i) {
 
 const ROLE_STOP = new Set(['with', 'cascade', 'restrict', 'granted', 'by']);
 
+/**
+ * @param {Token[]} t
+ * @param {number} i
+ * @returns {number}
+ */
 function findRoleListEnd(t, i) {
   for (; i < t.length; i++) {
-    if (t[i].t === 'word' && !t[i].q && ROLE_STOP.has(t[i].v)) return i;
+    const tok = t[i];
+    if (tok && tok.t === 'word' && !tok.q && ROLE_STOP.has(tok.v)) return i;
   }
   return t.length;
 }
 
+/**
+ * @param {Token[]} t
+ * @param {number} i
+ * @returns {string | null}
+ */
 function readRoleName(t, i) {
-  if (!t[i]) return null;
-  if (t[i].t === 'word' && !t[i].q && t[i].v === 'group') i++;
-  if (!t[i] || t[i].t !== 'word') return null;
-  return t[i].q ? t[i].v : t[i].v.toLowerCase();
+  let idx = i;
+  const first = t[idx];
+  if (!first) return null;
+  if (first.t === 'word' && !first.q && first.v === 'group') idx++;
+  const tok = t[idx];
+  if (!tok || tok.t !== 'word') return null;
+  return tok.q ? tok.v : tok.v.toLowerCase();
 }
 
+/**
+ * @param {Token[]} toks
+ * @returns {string[]}
+ */
 function readRoleList(toks) {
+  /** @type {string[]} */
   const out = [];
   for (const grp of splitTopLevel(toks, ',')) {
     const r = readRoleName(grp, 0);
@@ -1187,13 +1509,18 @@ function readRoleList(toks) {
   return out;
 }
 
-/** Maps a target (name + optional arguments) onto keys of existing functions. */
+/**
+ * @param {Map<string, FunctionRecord>} functions
+ * @param {ObjectTarget} tgt
+ * @returns {string[]}
+ */
 function resolveKeys(functions, tgt) {
   const schema = tgt.schema || 'public';
   if (tgt.argtypes !== null) {
     const key = sigKey(schema, tgt.name, tgt.argtypes);
     return functions.has(key) ? [key] : [];
   }
+  /** @type {string[]} */
   const out = [];
   for (const [k, f] of functions) if (f.schema === schema && f.name === tgt.name) out.push(k);
   return out;

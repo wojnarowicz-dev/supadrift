@@ -28,14 +28,14 @@ const DIGIT = /[0-9]/;
 const DOLLAR_TAG = /^\$([A-Za-z_\u0080-\uFFFF][A-Za-z0-9_\u0080-\uFFFF]*)?\$/;
 
 /**
- * @typedef {{t:'word'|'str'|'dollar'|'num'|'punct', v:string, q?:boolean, pos:number, line:number}} Token
- * An unquoted `word` is always lowercase (SQL is case-insensitive).
- * `q:true` means "was quoted" — then v keeps its case and is not a keyword.
+ * @typedef {import('./types').Token} Token
+ * @typedef {import('./types').TokenIssue} TokenIssue
+ * @typedef {import('./types').Statement} Statement
  */
 
 /**
  * @param {string} sql
- * @param {object[]} [issues] collects file damage; see the note below
+ * @param {TokenIssue[]} [issues]
  * @returns {Token[]}
  *
  * DAMAGE. The tokenizer is forgiving by design — on a truncated file it
@@ -54,6 +54,7 @@ function tokenize(sql, issues = []) {
 
   while (i < n) {
     const c = sql[i];
+    if (c === undefined) break;
 
     if (c === '\n') { line++; i++; continue; }
     if (c === ' ' || c === '\t' || c === '\r' || c === '\f' || c === '\v') { i++; continue; }
@@ -102,7 +103,7 @@ function tokenize(sql, issues = []) {
       // $1, $2 — positional parameter
       if (DIGIT.test(sql[i + 1] || '')) {
         let j = i + 1;
-        while (j < n && DIGIT.test(sql[j])) j++;
+        while (j < n && DIGIT.test(sql[j] || '')) j++;
         out.push({ t: 'num', v: sql.slice(i, j), pos: i, line });
         i = j;
         continue;
@@ -121,6 +122,7 @@ function tokenize(sql, issues = []) {
     }
     if (/[uU]/.test(c) && sql[i + 1] === '&' && (sql[i + 2] === "'" || sql[i + 2] === '"')) {
       const q = sql[i + 2];
+      if (q !== "'" && q !== '"') { i++; continue; }
       const r = readQuoted(sql, i + 2, q, false, line, issues);
       out.push({ t: q === "'" ? 'str' : 'word', v: r.value, q: q === '"', pos: i, line });
       line = r.line; i = r.next;
@@ -143,9 +145,9 @@ function tokenize(sql, issues = []) {
 
     if (DIGIT.test(c)) {
       let j = i;
-      while (j < n && /[0-9.eE+\-]/.test(sql[j])) {
+      while (j < n && /[0-9.eE+\-]/.test(sql[j] || '')) {
         // exponent: + and - only immediately after e/E
-        if ((sql[j] === '+' || sql[j] === '-') && !/[eE]/.test(sql[j - 1])) break;
+        if ((sql[j] === '+' || sql[j] === '-') && !/[eE]/.test(sql[j - 1] || '')) break;
         j++;
       }
       out.push({ t: 'num', v: sql.slice(i, j), pos: i, line });
@@ -155,7 +157,7 @@ function tokenize(sql, issues = []) {
 
     if (IDENT_START.test(c)) {
       let j = i;
-      while (j < n && IDENT_CHAR.test(sql[j])) j++;
+      while (j < n && IDENT_CHAR.test(sql[j] || '')) j++;
       out.push({ t: 'word', v: sql.slice(i, j).toLowerCase(), pos: i, line });
       i = j;
       continue;
@@ -170,6 +172,15 @@ function tokenize(sql, issues = []) {
 
 const BSLASH = String.fromCharCode(92);
 
+/**
+ * @param {string} sql
+ * @param {number} start
+ * @param {string} quote
+ * @param {boolean} backslash
+ * @param {number} line
+ * @param {TokenIssue[]} [issues]
+ * @returns {{ value: string, next: number, line: number }}
+ */
 function readQuoted(sql, start, quote, backslash, line, issues = []) {
   const n = sql.length;
   let i = start + 1;
@@ -177,8 +188,9 @@ function readQuoted(sql, start, quote, backslash, line, issues = []) {
   let ln = line;
   while (i < n) {
     const c = sql[i];
+    if (c === undefined) break;
     if (c === '\n') ln++;
-    if (backslash && c === BSLASH && i + 1 < n) { value += sql[i + 1]; i += 2; continue; }
+    if (backslash && c === BSLASH && i + 1 < n) { value += sql[i + 1] || ''; i += 2; continue; }
     if (c === quote) {
       if (sql[i + 1] === quote) { value += quote; i += 2; continue; } // doubling
       i++;
@@ -196,12 +208,15 @@ function readQuoted(sql, start, quote, backslash, line, issues = []) {
 }
 
 /**
- * Splits the token stream into statements at a semicolon at depth zero.
- * @returns {{tokens:Token[], line:number, start:number, end:number}[]}
+ * @param {string} sql
+ * @param {TokenIssue[]} [issues]
+ * @returns {Statement[]}
  */
 function splitStatements(sql, issues = []) {
   const toks = tokenize(sql, issues);
+  /** @type {Statement[]} */
   const out = [];
+  /** @type {Token[]} */
   let cur = [];
   let depth = 0;
 
@@ -220,8 +235,14 @@ function splitStatements(sql, issues = []) {
   if (depth !== 0) issues.push({ kind: 'niezbilansowane-nawiasy', line: 0, depth });
   if (cur.length) out.push(mk(cur, sql.length));
 
+  /**
+   * @param {Token[]} tokens
+   * @param {number} end
+   * @returns {Statement}
+   */
   function mk(tokens, end) {
-    return { tokens, line: tokens[0].line, start: tokens[0].pos, end };
+    const first = tokens[0];
+    return { tokens, line: first ? first.line : 1, start: first ? first.pos : 0, end };
   }
   return out;
 }

@@ -9,6 +9,13 @@ const { RLS_META, enrichRules, sarifReportingDescriptor } = require('./rule-meta
 const SARIF_SCHEMA = 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json';
 const INFO_URI = 'https://github.com/wojnarowicz-dev/supadrift';
 
+/** @typedef {import('./types').RuleDef} RuleDef */
+/** @typedef {import('./types').TableRecord} TableRecord */
+/** @typedef {import('./types').PolicyRecord} PolicyRecord */
+/** @typedef {import('./types').FunctionRecord} FunctionRecord */
+/** @typedef {import('./types').Finding} Finding */
+
+/** @type {RuleDef[]} */
 const RLS_RULES = [
   {
     id: 'supadrift/rls-not-enabled',
@@ -49,16 +56,25 @@ const RLS_RULES = [
 ];
 
 const ENRICHED_RLS_RULES = enrichRules(RLS_RULES, RLS_META);
+/** @type {Map<string, RuleDef>} */
 const RLS_RULE_MAP = new Map(ENRICHED_RLS_RULES.map((r) => [r.id, r]));
 const WRITE_COMMANDS = new Set(['insert', 'update', 'delete', 'all']);
 const EXPOSED_ROLES = new Set(['public', 'anon', 'authenticated']);
 
+/**
+ * @param {unknown} expr
+ * @returns {string}
+ */
 function stripSqlComments(expr) {
   return String(expr)
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/--[^\r\n]*/g, ' ');
 }
 
+/**
+ * @param {unknown} expr
+ * @returns {boolean}
+ */
 function isAlwaysTrueExpr(expr) {
   if (!expr) return false;
   let s = stripSqlComments(expr).trim().toLowerCase();
@@ -95,11 +111,20 @@ function isAlwaysTrueExpr(expr) {
     || compact === '1::int=1::int';
 }
 
+/**
+ * @param {TableRecord} tbl
+ * @param {string} kind
+ */
 function lastTouch(tbl, kind) {
   const hits = (tbl.touched || []).filter((t) => t.kind === kind);
   return hits.length ? hits[hits.length - 1] : null;
 }
 
+/**
+ * @param {string[]} files
+ * @param {{ file: string, line: number } | null} a
+ * @param {{ file: string, line: number } | null} b
+ */
 function laterLocation(files, a, b) {
   if (!a) return b;
   if (!b) return a;
@@ -109,6 +134,10 @@ function laterLocation(files, a, b) {
   return (a.line || 0) >= (b.line || 0) ? a : b;
 }
 
+/**
+ * @param {TableRecord} tbl
+ * @param {string[]} files
+ */
 function noPolicyLocation(tbl, files) {
   const enable = lastTouch(tbl, 'enable rls');
   const enableLoc = enable ? { file: enable.file, line: enable.line || 1 } : null;
@@ -123,11 +152,20 @@ function noPolicyLocation(tbl, files) {
   };
 }
 
+/**
+ * @param {unknown} normalized
+ * @param {unknown} raw
+ * @returns {boolean}
+ */
 function predicatePresent(normalized, raw) {
   return (normalized !== null && normalized !== undefined && String(normalized).trim() !== '')
     || (raw !== null && raw !== undefined && String(raw).trim() !== '');
 }
 
+/**
+ * @param {string} cmd
+ * @param {PolicyRecord} pol
+ */
 function writePredicates(cmd, pol) {
   const hasUsing = predicatePresent(pol.using, pol.usingRaw);
   const hasCheck = predicatePresent(pol.check, pol.checkRaw);
@@ -194,6 +232,11 @@ function writePredicates(cmd, pol) {
   return out;
 }
 
+/**
+ * @param {string} ruleId
+ * @param {string} key
+ * @returns {string}
+ */
 function fingerprintOf(ruleId, key) {
   return crypto.createHash('sha256')
     .update(ruleId + String.fromCharCode(31) + key)
@@ -218,14 +261,17 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
     asOf: opts.asOf || null,
   });
 
+  /** @type {Finding[]} */
   const findings = [];
 
   // Index policies by schema.table
+  /** @type {Map<string, PolicyRecord[]>} */
   const policiesByTable = new Map();
   for (const pol of expected.policies.values()) {
     const tKey = pol.schema + '.' + pol.table;
-    if (!policiesByTable.has(tKey)) policiesByTable.set(tKey, []);
-    policiesByTable.get(tKey).push(pol);
+    const bucket = policiesByTable.get(tKey);
+    if (bucket) bucket.push(pol);
+    else policiesByTable.set(tKey, [pol]);
   }
 
   // 1. Tables without RLS & 2. Tables with RLS enabled but 0 policies
@@ -377,17 +423,23 @@ function buildRlsSarif(audit, opts = {}) {
   const baseDir = opts.baseDir ? path.resolve(opts.baseDir) : process.cwd();
   const version = opts.version || require('../package.json').version;
   const fallbackFile = audit.files.length ? audit.files[audit.files.length - 1] : null;
+  /** @type {string[]} */
   const warnings = [];
 
+  /** @type {RuleDef[]} */
   const usedRules = [];
+  /** @type {Map<string, number>} */
   const ruleIndexById = new Map();
   for (const f of audit.findings) {
     if (!ruleIndexById.has(f.ruleId)) {
+      const mapped = RLS_RULE_MAP.get(f.ruleId);
+      if (!mapped) continue;
       ruleIndexById.set(f.ruleId, usedRules.length);
-      usedRules.push(RLS_RULE_MAP.get(f.ruleId));
+      usedRules.push(mapped);
     }
   }
 
+  /** @param {string} file */
   const relativeUri = (file) => {
     const abs = path.resolve(audit.migrationsDir, file);
     const rel = path.relative(baseDir, abs).split(path.sep).join('/');
@@ -399,12 +451,13 @@ function buildRlsSarif(audit, opts = {}) {
 
   const results = audit.findings.map((f) => {
     const file = f.file || fallbackFile;
+    /** @type {{ ruleId: string, ruleIndex: number | undefined, level: string | undefined, message: { text: string }, partialFingerprints: { supadriftKey: string }, locations?: object[] }} */
     const item = {
       ruleId: f.ruleId,
       ruleIndex: ruleIndexById.get(f.ruleId),
       level: f.level,
       message: { text: f.message },
-      partialFingerprints: { supadriftKey: fingerprintOf(f.ruleId, f.key) },
+      partialFingerprints: { supadriftKey: fingerprintOf(f.ruleId, f.key || f.ruleId) },
     };
     if (file) {
       item.locations = [{
@@ -426,7 +479,7 @@ function buildRlsSarif(audit, opts = {}) {
           name: 'supadrift',
           version,
           informationUri: INFO_URI,
-          rules: usedRules.map((r) => sarifReportingDescriptor(r, r.defaultLevel)),
+          rules: usedRules.map((r) => sarifReportingDescriptor(r, r.defaultLevel || 'error')),
         },
       },
       automationDetails: { id: 'supadrift/rls-audit/' + audit.schemas.join('+') },
@@ -437,7 +490,12 @@ function buildRlsSarif(audit, opts = {}) {
   return { doc, warnings, findingCount: results.length };
 }
 
+/**
+ * @param {ReturnType<typeof auditRlsMigrations>} audit
+ * @returns {string}
+ */
 function renderRlsReport(audit) {
+  /** @type {string[]} */
   const lines = [];
   lines.push('supadrift — RLS & Security Policy Audit');
   lines.push('Migrations: ' + audit.migrationsDir + ' (' + audit.counts.files + ' file(s))');
@@ -453,7 +511,7 @@ function renderRlsReport(audit) {
 
   for (const f of audit.findings) {
     const loc = f.file ? (f.file + ':' + (f.line || 1)) : '(unknown file)';
-    lines.push('[' + f.level.toUpperCase() + '] [' + f.ruleId + '] ' + loc);
+    lines.push('[' + String(f.level || 'warning').toUpperCase() + '] [' + f.ruleId + '] ' + loc);
     lines.push('  ' + f.message);
   }
   lines.push('');

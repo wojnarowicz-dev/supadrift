@@ -196,15 +196,27 @@ const EVENT_TRIGGERS_SQL = [
 const { sigKey, sigText, normalizeType } = require('./signature');
 const { normalizeExpr } = require('./expr');
 
+/** @typedef {import('./types').Driver} Driver */
+/** @typedef {import('./types').FunctionRecord} FunctionRecord */
+/** @typedef {import('./types').TableRecord} TableRecord */
+/** @typedef {import('./types').PolicyRecord} PolicyRecord */
+/** @typedef {import('./types').TriggerRecord} TriggerRecord */
+/** @typedef {import('./types').EventTriggerRecord} EventTriggerRecord */
+/** @typedef {import('./types').AclPriv} AclPriv */
+/** @typedef {import('./types').FunctionSetting} FunctionSetting */
+
 /**
- * @param {{query: (sql:string)=>Promise<object[]>}} driver
- * @returns {Promise<{functions:Map<string,object>, schemasSeen:string[]}>}
+ * @param {Driver} driver
+ * @param {{ schemas?: string[] }} [opts]
+ * @returns {Promise<{ functions: Map<string, FunctionRecord>, schemasSeen: string[] }>}
  */
 async function introspect(driver, opts = {}) {
   const schemas = opts.schemas || ['public'];
   const rows = await driver.query(FUNCTIONS_SQL);
 
+  /** @type {Map<string, FunctionRecord>} */
   const functions = new Map();
+  /** @type {Set<string>} */
   const schemasSeen = new Set();
 
   for (const row of rows) {
@@ -236,17 +248,29 @@ async function introspect(driver, opts = {}) {
       securityDefiner: row.security_definer === true || row.security_definer === 't',
       aclIsDefault: row.acl_is_default === true || row.acl_is_default === 't',
       acl: parseAclList(asArray(row.acl), owner, row.acl_is_default === true || row.acl_is_default === 't'),
+      declared: true,
+      createdIn: null,
+      createdLine: 0,
+      lastChangedIn: null,
+      lastChangedLine: 0,
+      replacedIn: [],
+      touched: [],
     });
   }
 
   return { functions, schemasSeen: [...schemasSeen].sort() };
 }
 
+/**
+ * @param {unknown} v
+ * @returns {unknown[]}
+ */
 function asArray(v) {
   if (Array.isArray(v)) return v;
   if (v === null || v === undefined) return [];
   if (typeof v === 'string') {
     try {
+      /** @type {unknown} */
       const p = JSON.parse(v);
       return Array.isArray(p) ? p : [];
     } catch {
@@ -261,7 +285,14 @@ function asArray(v) {
  * An empty grantee means role `public`. The letter X is EXECUTE; a star
  * after it is WITH GRANT OPTION.
  */
+/**
+ * @param {unknown[]} items
+ * @param {string} owner
+ * @param {boolean} isDefault
+ * @returns {Map<string, AclPriv>}
+ */
 function parseAclList(items, owner, isDefault) {
+  /** @type {Map<string, AclPriv>} */
   const acl = new Map();
   if (isDefault || items.length === 0) {
     // NULL in proacl = default privileges: owner + EXECUTE for `public`.
@@ -284,7 +315,12 @@ function parseAclList(items, owner, isDefault) {
  * a comma-separated list of schemas, which Postgres stores exactly as it was
  * given — including quotes, if there were any.
  */
+/**
+ * @param {unknown[]} items
+ * @returns {Map<string, FunctionSetting>}
+ */
 function parseProconfig(items) {
+  /** @type {Map<string, FunctionSetting>} */
   const out = new Map();
   for (const raw of items) {
     const s = String(raw);
@@ -296,12 +332,18 @@ function parseProconfig(items) {
   return out;
 }
 
+/**
+ * @param {string} v
+ * @returns {string[]}
+ */
 function splitSettingValue(v) {
+  /** @type {string[]} */
   const out = [];
   let cur = '';
   let inQuotes = false;
   for (let i = 0; i < v.length; i++) {
     const c = v[i];
+    if (c === undefined) continue;
     if (c === '"') {
       if (inQuotes && v[i + 1] === '"') { cur += '"'; i++; continue; }
       inQuotes = !inQuotes;
@@ -315,26 +357,39 @@ function splitSettingValue(v) {
   return out;
 }
 
+/**
+ * @param {unknown[]} items
+ * @returns {string[] | null}
+ */
 function searchPathOf(items) {
   const cfg = parseProconfig(items);
-  return cfg.has('search_path') ? cfg.get('search_path').values : null;
+  const sp = cfg.get('search_path');
+  return sp ? sp.values : null;
 }
 
+/**
+ * @param {string} s
+ */
 function parseAclItem(s) {
   let i = 0;
   let grantee = '';
   if (s[0] === '"') {
     i = 1;
     for (; i < s.length; i++) {
-      if (s[i] === '"') {
+      const ch = s[i];
+      if (ch === '"') {
         if (s[i + 1] === '"') { grantee += '"'; i++; continue; }
         i++;
         break;
       }
-      grantee += s[i];
+      if (ch !== undefined) grantee += ch;
     }
   } else {
-    while (i < s.length && s[i] !== '=') { grantee += s[i]; i++; }
+    while (i < s.length && s[i] !== '=') {
+      const ch = s[i];
+      if (ch !== undefined) grantee += ch;
+      i++;
+    }
   }
   if (s[i] !== '=') return null;
   i++;
@@ -347,12 +402,14 @@ function parseAclItem(s) {
   const named = new Set();
   for (let k = 0; k < privs.length; k++) {
     const ch = privs[k];
-    if (ch === '*') continue;
+    if (ch === undefined || ch === '*') continue;
     if (ch === 'X') {
       execute = true;
       if (privs[k + 1] === '*') grantOption = true;
     }
-    const name = LETTER_TO_PRIV[ch];
+    const name = Object.prototype.hasOwnProperty.call(LETTER_TO_PRIV, ch)
+      ? LETTER_TO_PRIV[/** @type {keyof typeof LETTER_TO_PRIV} */ (ch)]
+      : undefined;
     if (name) named.add(name);
   }
   return { grantee, execute, grantOption, grantor, privs: named };
@@ -364,13 +421,22 @@ const LETTER_TO_PRIV = {
   X: 'execute', U: 'usage', C: 'create', c: 'connect', T: 'temporary', s: 'set', A: 'alter_system',
 };
 
+/**
+ * @param {unknown} v
+ * @returns {boolean}
+ */
 const yes = (v) => v === true || v === 't' || v === 'true';
 
-/** @returns {Promise<Map<string,object>>} */
+/**
+ * @param {Driver} driver
+ * @param {{ schemas?: string[] }} [opts]
+ * @returns {Promise<Map<string, TableRecord>>}
+ */
 async function introspectTables(driver, opts = {}) {
   const schemas = opts.schemas || ['public'];
   const rows = await driver.query(TABLES_SQL);
 
+  /** @type {Map<string, TableRecord>} */
   const tables = new Map();
   for (const row of rows) {
     const schema = String(row.schema);
@@ -386,16 +452,28 @@ async function introspectTables(driver, opts = {}) {
       owner: String(row.owner),
       acl: parseTableAcl(asArray(row.acl), String(row.owner)),
       aclIsDefault: yes(row.acl_is_default),
+      declared: true,
+      createdIn: null,
+      createdLine: 0,
+      lastPolicyFile: null,
+      lastPolicyLine: 0,
+      touched: [],
+      ops: [],
     });
   }
   return tables;
 }
 
-/** @returns {Promise<Map<string,object>>} */
+/**
+ * @param {Driver} driver
+ * @param {{ schemas?: string[] }} [opts]
+ * @returns {Promise<Map<string, PolicyRecord>>}
+ */
 async function introspectPolicies(driver, opts = {}) {
   const schemas = opts.schemas || ['public'];
   const rows = await driver.query(POLICIES_SQL);
 
+  /** @type {Map<string, PolicyRecord>} */
   const policies = new Map();
   for (const row of rows) {
     const schema = String(row.schema);
@@ -412,7 +490,9 @@ async function introspectPolicies(driver, opts = {}) {
     policies.set(schema + '.' + table + ':' + name, {
       key: schema + '.' + table + ':' + name,
       schema, table, name,
-      cmd: CMD_NAMES[row.cmd] || String(row.cmd),
+      cmd: (typeof row.cmd === 'string' && Object.prototype.hasOwnProperty.call(CMD_NAMES, row.cmd)
+        ? CMD_NAMES[/** @type {keyof typeof CMD_NAMES} */ (row.cmd)]
+        : String(row.cmd)),
       permissive: yes(row.permissive),
       roles: asArray(row.roles).map(String).sort(),
       using: normalizeExpr(usingRaw),
@@ -431,7 +511,13 @@ const PRIV_LETTERS = {
 };
 
 /** @returns {Map<string, Set<string>>} role -> set of privileges */
+/**
+ * @param {unknown[]} items
+ * @param {string | null} owner
+ * @returns {Map<string, Set<string>>}
+ */
 function parseTableAcl(items, owner) {
+  /** @type {Map<string, Set<string>>} */
   const acl = new Map();
   for (const raw of items) {
     const e = parseAclItem(String(raw));
@@ -442,32 +528,49 @@ function parseTableAcl(items, owner) {
   return acl;
 }
 
+/**
+ * @param {Driver} driver
+ * @param {{ schemas?: string[] }} [opts]
+ * @returns {Promise<Map<string, Map<string, Map<string, Set<string>>>>>}
+ */
 async function introspectColumnAcls(driver, opts = {}) {
   const schemas = opts.schemas || ['public'];
   const rows = await driver.query(COLUMNS_SQL);
   // key: schema.table  ->  Map<column, Map<role, Set<priv>>>
+  /** @type {Map<string, Map<string, Map<string, Set<string>>>>} */
   const out = new Map();
   for (const row of rows) {
     const schema = String(row.schema);
     if (!schemas.includes(schema)) continue;
     const tkey = schema + '.' + String(row.table_name);
     if (!out.has(tkey)) out.set(tkey, new Map());
-    out.get(tkey).set(String(row.column_name), parseTableAcl(asArray(row.acl), null));
+    const cols = out.get(tkey);
+    if (cols) cols.set(String(row.column_name), parseTableAcl(asArray(row.acl), null));
   }
   return out;
 }
 
 /** Baseline key. We separate with a character that cannot appear in a name. */
+/**
+ * @param {string} schema
+ * @param {string} owner
+ * @returns {string}
+ */
 function defaultAclKey(schema, owner) {
   return schema + String.fromCharCode(31) + owner;
 }
 
+/**
+ * @param {Driver} driver
+ * @param {{ schemas?: string[] }} [opts]
+ */
 async function introspectDefaultAcl(driver, opts = {}) {
   const rows = await driver.query(DEFAULT_ACL_SQL);
+  /** @type {Map<string, Map<string, Set<string>>>} */
   const bySchemaOwner = new Map();
   let serverVersion = 0;
   for (const row of rows) {
-    serverVersion = parseInt(row.server_version, 10) || serverVersion;
+    serverVersion = parseInt(String(row.server_version), 10) || serverVersion;
     const schema = String(row.schema || '');
     const owner = String(row.owner);
     bySchemaOwner.set(defaultAclKey(schema, owner), parseTableAcl(asArray(row.acl), owner));
@@ -484,8 +587,12 @@ const TG_UPDATE = 16;
 const TG_TRUNCATE = 32;
 const TG_INSTEAD = 64;
 
+/**
+ * @param {unknown} tgtype
+ */
 function decodeTgType(tgtype) {
   const n = Number(tgtype) || 0;
+  /** @type {string[]} */
   const events = [];
   if (n & TG_INSERT) events.push('insert');
   if (n & TG_UPDATE) events.push('update');
@@ -498,10 +605,16 @@ function decodeTgType(tgtype) {
   };
 }
 
+/**
+ * @param {Driver} driver
+ * @param {{ schemas?: string[] }} [opts]
+ * @returns {Promise<Map<string, TriggerRecord>>}
+ */
 async function introspectTriggers(driver, opts = {}) {
   const schemas = opts.schemas || ['public'];
   const rows = await driver.query(TRIGGERS_SQL);
 
+  /** @type {Map<string, TriggerRecord>} */
   const triggers = new Map();
   for (const row of rows) {
     const schema = String(row.schema);
@@ -539,9 +652,15 @@ async function introspectTriggers(driver, opts = {}) {
 //
 // We scope by the schema of the function the trigger calls: if that function
 // does not belong to a schema we are checking, the trigger is not ours either.
+/**
+ * @param {Driver} driver
+ * @param {{ schemas?: string[] }} [opts]
+ * @returns {Promise<Map<string, EventTriggerRecord>>}
+ */
 async function introspectEventTriggers(driver, opts = {}) {
   const schemas = opts.schemas || ['public'];
   const rows = await driver.query(EVENT_TRIGGERS_SQL);
+  /** @type {Map<string, EventTriggerRecord>} */
   const out = new Map();
   for (const row of rows) {
     if (!schemas.includes(String(row.function_schema))) continue;

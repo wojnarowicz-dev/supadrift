@@ -17,6 +17,7 @@ const { detectLang, invalidLang, readLangFlag, t, helpText } = require('../src/l
 // This is exactly the case this tool cares about most:
 // "I could not check" must look different from "checked and clean",
 // including for a reader who only reads the file.
+/** @type {CliOptions | null} */
 let lastOptions = null;
 const { buildExpected } = require('../src/expected');
 const {
@@ -36,8 +37,19 @@ const { findingsFromSarif, formatGithubOutput } = require('../src/github-format'
 const { startMcpServer } = require('../src/mcp');
 const { loadConfigFile } = require('../src/config');
 const { runInit } = require('../src/init');
+const { taggedError, errorMessage, errorExit } = require('../src/errors');
 
+/** @typedef {import('../src/types').CliOptions} CliOptions */
+/** @typedef {import('../src/types').Lang} Lang */
+/** @typedef {import('../src/errors').SupadriftError} SupadriftError */
+
+/**
+ * @param {string[]} argv
+ * @param {string} lang
+ * @returns {CliOptions}
+ */
 function parseArgs(argv, lang) {
+  /** @type {CliOptions} */
   const o = {
     migrationsDir: null,
     viaCli: false,
@@ -69,12 +81,13 @@ function parseArgs(argv, lang) {
     mcp: false,
     envFile: null,
     help: false,
-    lang: lang || 'en',
+    lang: lang === 'pl' ? 'pl' : 'en',
     version: false,
     quiet: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a === undefined) continue;
     const need = () => {
       const v = argv[++i];
       if (v === undefined) throw exitError(t(lang, 'optionNeedsValue', a), 2);
@@ -88,7 +101,7 @@ function parseArgs(argv, lang) {
         const got = readLangFlag(argv, i);
         if (!got || got.missing) throw exitError(t(lang, 'langNeedsValue'), 2);
         if (got.value !== 'en' && got.value !== 'pl') throw exitError(t(lang, 'langUnknown'), 2);
-        o.lang = got.value;
+        o.lang = got.value === 'pl' ? 'pl' : 'en';
         i = got.nextIndex;
         break;
       }
@@ -122,7 +135,7 @@ function parseArgs(argv, lang) {
         if (fmt !== 'text' && fmt !== 'json' && fmt !== 'sarif' && fmt !== 'github') {
           throw exitError('Invalid --format value (supported: text, json, sarif, github)', 2);
         }
-        o.format = fmt;
+        o.format = /** @type {import('../src/types').OutputFormat} */ (fmt);
         if (fmt === 'json') o.json = true;
         break;
       }
@@ -142,7 +155,7 @@ function parseArgs(argv, lang) {
           const got = readLangFlag(argv, i);
           if (!got || got.missing) throw exitError(t(lang, 'langNeedsValue'), 2);
           if (got.value !== 'en' && got.value !== 'pl') throw exitError(t(lang, 'langUnknown'), 2);
-          o.lang = got.value;
+          o.lang = got.value === 'pl' ? 'pl' : 'en';
           break;
         }
         if (!a.startsWith('-')) {
@@ -156,10 +169,13 @@ function parseArgs(argv, lang) {
   return o;
 }
 
+/**
+ * @param {string} msg
+ * @param {number} [code]
+ * @returns {SupadriftError}
+ */
 function exitError(msg, code) {
-  const e = new Error(msg);
-  e.supadriftExit = code || 2;
-  return e;
+  return taggedError(msg, code || 2);
 }
 
 /**
@@ -167,6 +183,11 @@ function exitError(msg, code) {
  * one run — so they belong in the repository, next to the migrations, not in
  * shell history. The file MUST NOT contain credentials, and supadrift does
  * not read credentials from it.
+ */
+/**
+ * @param {CliOptions} o
+ * @param {string} lang
+ * @returns {string | null}
  */
 function loadConfig(o, lang) {
   let loaded;
@@ -178,15 +199,22 @@ function loadConfig(o, lang) {
       lang,
     });
   } catch (e) {
-    throw exitError(e && e.message ? e.message : String(e), e && e.supadriftExit ? e.supadriftExit : 2);
+    throw exitError(errorMessage(e), errorExit(e) || 2);
   }
   if (!loaded) return null;
-  for (const k of ['allowOwnerOnly', 'allowNoPolicy', 'allowSearchPath', 'allowManual', 'ignoreRoles']) {
+  /** @type {(keyof import('../src/types').ConfigLists)[]} */
+  const listKeys = ['allowOwnerOnly', 'allowNoPolicy', 'allowSearchPath', 'allowManual', 'ignoreRoles'];
+  for (const k of listKeys) {
     o[k] = o[k].concat(loaded.lists[k]);
   }
   return loaded.file;
 }
 
+/**
+ * @param {string | null} given
+ * @param {string} lang
+ * @returns {string}
+ */
 function resolveMigrationsDir(given, lang) {
   const candidates = given
     ? [given]
@@ -197,10 +225,15 @@ function resolveMigrationsDir(given, lang) {
   throw exitError(t(lang, 'migrationsMissing', candidates.join(', ')), 2);
 }
 
+/**
+ * @param {CliOptions} o
+ * @param {string} lang
+ * @returns {Promise<import('../src/types').Driver>}
+ */
 async function openDriver(o, lang) {
   if (o.viaCli) {
     const cli = require('../src/db/cli');
-    const workdir = o.workdir || cli.guessWorkdir(o.migrationsDir) || process.cwd();
+    const workdir = o.workdir || (o.migrationsDir ? cli.guessWorkdir(o.migrationsDir) : null) || process.cwd();
     const driver = await cli.open({ workdir, lang });
     if (o.hideTarget) {
       driver.describe = t(lang, 'hiddenCliTarget', secrets.fingerprint(workdir));
@@ -224,12 +257,30 @@ async function openDriver(o, lang) {
   return driver;
 }
 
+/**
+ * @template {{ name: string }} T
+ * @param {Map<string, T>} map
+ * @param {string | null} fragment
+ * @returns {Map<string, T>}
+ */
 function filterOnly(map, fragment) {
   if (!fragment) return map;
   const f = fragment.toLowerCase();
   const out = new Map();
   for (const [k, v] of map) if (v.name.toLowerCase().includes(f)) out.set(k, v);
   return out;
+}
+
+/**
+ * @returns {string}
+ */
+function readPackageVersion() {
+  /** @type {unknown} */
+  const raw = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  if (!raw || typeof raw !== 'object' || typeof (/** @type {{ version?: unknown }} */ (raw).version) !== 'string') {
+    throw exitError('invalid package.json', 2);
+  }
+  return /** @type {{ version: string }} */ (raw).version;
 }
 
 async function main() {
@@ -250,8 +301,7 @@ async function main() {
   lastOptions = o;
   if (o.help) { process.stdout.write(helpText(lang) + '\n'); return 0; }
   if (o.version) {
-    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-    process.stdout.write(pkg.version + '\n');
+    process.stdout.write(readPackageVersion() + '\n');
     return 0;
   }
 
@@ -266,7 +316,6 @@ async function main() {
   if (o.rls) {
     o.migrationsDir = resolveMigrationsDir(o.migrationsDir, lang);
     o.configFile = loadConfig(o, lang);
-    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
     const audit = auditRlsMigrations(o.migrationsDir, {
       schemas: o.schemas,
       asOf: o.asOf,
@@ -276,7 +325,7 @@ async function main() {
     const sarifBuilt = (o.format === 'sarif' || o.format === 'github' || o.sarifFile)
       ? buildRlsSarif(audit, {
         baseDir: path.resolve(o.sarifBase || process.cwd()),
-        version: pkg.version,
+        version: readPackageVersion(),
       })
       : null;
 
@@ -433,16 +482,17 @@ async function main() {
   const fixSql = renderFix(ctx);
 
   if (o.format === 'sarif' || o.format === 'github') {
-    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
     const { doc, warnings } = buildSarif(ctx, {
       baseDir: path.resolve(o.sarifBase || process.cwd()),
       migrationsDir: o.migrationsDir,
-      version: pkg.version,
+      version: readPackageVersion(),
       lang,
     });
     const sarifJson = secrets.redact(JSON.stringify(doc, null, 2)) + '\n';
     if (o.format === 'github') {
-      process.stdout.write(secrets.redact(formatGithubOutput(findingsFromSarif(JSON.parse(sarifJson)))));
+      /** @type {unknown} */
+      const sarifDoc = JSON.parse(sarifJson);
+      process.stdout.write(secrets.redact(formatGithubOutput(findingsFromSarif(sarifDoc))));
     } else {
       process.stdout.write(sarifJson);
     }
@@ -509,7 +559,8 @@ async function main() {
         .flatMap((x) => (x && x.setAside ? x.setAside : []));
       process.stdout.write(t(lang, 'setAsideCount', allowAside) + '\n');
       for (const s of co.slice(0, 10)) {
-        process.stdout.write('     ' + s.text + '   (' + s.why + ')\n');
+        const item = s && typeof s === 'object' ? /** @type {{ text?: unknown, why?: unknown }} */ (s) : {};
+        process.stdout.write('     ' + String(item.text || '') + '   (' + String(item.why || '') + ')\n');
       }
       if (co.length > 10) process.stdout.write(t(lang, 'setAsideMore', co.length - 10) + '\n');
     }
@@ -521,11 +572,10 @@ async function main() {
   }
 
   if (o.sarifFile) {
-    const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
     const { doc, warnings, findingCount } = buildSarif(ctx, {
       baseDir: path.resolve(o.sarifBase || process.cwd()),
       migrationsDir: o.migrationsDir,
-      version: pkg.version,
+      version: readPackageVersion(),
       lang,
     });
     fs.mkdirSync(path.dirname(path.resolve(o.sarifFile)), { recursive: true });
@@ -553,10 +603,15 @@ async function main() {
 // chain — a socket event, a timer, an error in a library. Node would then
 // print the raw error object with a stack and skip redact(). These two
 // handlers exist so that path does not exist.
+/**
+ * @param {string} kind
+ * @param {unknown} err
+ */
 function onFatalError(kind, err) {
-  const text = err && err.stack && process.env.SUPADRIFT_DEBUG === '1'
-    ? err.stack
-    : (err && err.message ? err.message : String(err));
+  const rec = err && typeof err === 'object' ? /** @type {{ stack?: unknown, message?: unknown }} */ (err) : null;
+  const text = rec && typeof rec.stack === 'string' && process.env.SUPADRIFT_DEBUG === '1'
+    ? rec.stack
+    : errorMessage(err);
   process.stderr.write('\nsupadrift: ' + kind + ': ' + secrets.redact(text) + '\n');
   process.exitCode = 2;
 }
@@ -566,19 +621,20 @@ process.on('unhandledRejection', (e) => onFatalError(t(detectLang(process.argv.s
 main()
   .then((code) => { process.exitCode = code; })
   .catch((err) => {
-    const code = err && err.supadriftExit ? err.supadriftExit : 2;
+    const code = errorExit(err) || 2;
     // Before exiting: if someone asked for JSON, they get it here too — with
     // the four states that say nothing was read.
     if (lastOptions && lastOptions.json) {
       const summary = summaryOf({ couldNotBeRead: 1 });
       process.stdout.write(secrets.redact(JSON.stringify({
         summary,
-        error: err && err.message ? err.message : String(err),
+        error: errorMessage(err),
       }, null, 2)) + '\n');
     }
-    process.stderr.write('\nsupadrift: ' + secrets.redact(err && err.message ? err.message : String(err)) + '\n');
-    if (process.env.SUPADRIFT_DEBUG === '1' && err && err.stack) {
-      process.stderr.write(secrets.redact(err.stack) + '\n');
+    process.stderr.write('\nsupadrift: ' + secrets.redact(errorMessage(err)) + '\n');
+    if (process.env.SUPADRIFT_DEBUG === '1' && err && typeof err === 'object' && 'stack' in err
+      && typeof (/** @type {{ stack?: unknown }} */ (err).stack) === 'string') {
+      process.stderr.write(secrets.redact(/** @type {{ stack: string }} */ (err).stack) + '\n');
     }
     process.exitCode = code;
   });

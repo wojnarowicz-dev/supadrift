@@ -2,6 +2,12 @@
 
 const HELP_URI = 'https://github.com/wojnarowicz-dev/supadrift/blob/main/docs/reference.md';
 
+/** @typedef {import('./types').RuleDef} RuleDef */
+
+/**
+ * @param {unknown} ruleId
+ * @returns {string}
+ */
 function helpAnchorForRule(ruleId) {
   const id = String(ruleId || '');
   if (id === 'supadrift/rls-audit' || id.startsWith('supadrift/rls-audit/')) {
@@ -10,6 +16,10 @@ function helpAnchorForRule(ruleId) {
   return 'rule-' + id.replace(/^supadrift\//, '');
 }
 
+/**
+ * @param {unknown} ruleId
+ * @returns {string}
+ */
 function helpUriForRule(ruleId) {
   return HELP_URI + '#' + helpAnchorForRule(ruleId);
 }
@@ -89,16 +99,31 @@ const ENGLISH_HELP = {
   'supadrift/security-definer-missing-search-path': 'A SECURITY DEFINER function has no explicit SET search_path. A caller can hijack unqualified name resolution and escalate privileges.',
 };
 
+/**
+ * @param {RuleDef} rule
+ * @returns {string}
+ */
 function englishHelp(rule) {
-  return ENGLISH_HELP[rule.id] || rule.fullEn || rule.shortEn || rule.short;
+  const mapped = Object.prototype.hasOwnProperty.call(ENGLISH_HELP, rule.id)
+    ? ENGLISH_HELP[/** @type {keyof typeof ENGLISH_HELP} */ (rule.id)]
+    : undefined;
+  return mapped || rule.fullEn || rule.shortEn || rule.short;
 }
 
+/**
+ * @param {RuleDef} rule
+ * @param {Record<string, { severity: string, tags: string[] }>} table
+ * @returns {RuleDef}
+ */
 function enrichRule(rule, table) {
   const meta = table[rule.id];
   if (!meta) throw new Error('missing SARIF metadata for ' + rule.id);
   const text = englishHelp(rule);
+  const shortMapped = Object.prototype.hasOwnProperty.call(ENGLISH_SHORT, rule.id)
+    ? ENGLISH_SHORT[/** @type {keyof typeof ENGLISH_SHORT} */ (rule.id)]
+    : undefined;
   return Object.assign({}, rule, {
-    shortEn: ENGLISH_SHORT[rule.id] || rule.shortEn || rule.short,
+    shortEn: shortMapped || rule.shortEn || rule.short,
     fullEn: text,
     helpUri: helpUriForRule(rule.id),
     help: {
@@ -113,10 +138,20 @@ function enrichRule(rule, table) {
   });
 }
 
+/**
+ * @param {RuleDef[]} rules
+ * @param {Record<string, { severity: string, tags: string[] }>} table
+ * @returns {RuleDef[]}
+ */
 function enrichRules(rules, table) {
   return rules.map((rule) => enrichRule(rule, table));
 }
 
+/**
+ * @param {RuleDef} rule
+ * @param {string} defaultLevel
+ * @param {string} [lang]
+ */
 function sarifReportingDescriptor(rule, defaultLevel, lang) {
   const english = lang !== 'pl';
   return {

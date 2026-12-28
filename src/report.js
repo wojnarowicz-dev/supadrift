@@ -18,6 +18,128 @@
 
 const ROLE_OK = /^[a-z_][a-z0-9_$]*$/;
 
+/**
+ * @param {unknown} v
+ * @returns {Record<string, unknown>[]}
+ */
+function records(v) {
+  if (!Array.isArray(v)) return [];
+  /** @type {Record<string, unknown>[]} */
+  const out = [];
+  for (const item of v) {
+    if (item && typeof item === 'object') out.push(/** @type {Record<string, unknown>} */ (item));
+  }
+  return out;
+}
+
+/**
+ * @param {unknown} v
+ * @returns {string[]}
+ */
+function strings(v) {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => String(x));
+}
+
+/**
+ * @param {unknown} v
+ * @returns {{ role?: string, why?: string, values?: string[] } | null}
+ */
+function suggestionOf(v) {
+  if (!v || typeof v !== 'object') return null;
+  return /** @type {{ role?: string, why?: string, values?: string[] }} */ (v);
+}
+
+/**
+ * @typedef {import('./types').Touch} Touch
+ * @typedef {import('./types').Lang} Lang
+ * @typedef {{
+ *   key?: string,
+ *   text?: string,
+ *   schema?: string,
+ *   table?: string,
+ *   name?: string,
+ *   declaredIn?: string | null,
+ *   declaredLine?: number,
+ *   touched?: Touch[],
+ *   roles?: { role?: string, kind?: string, inMigrations?: string, inDb?: string }[],
+ *   declared?: boolean,
+ *   securityDefiner?: boolean,
+ *   flags?: { what?: string, flag?: string, inMigrations?: unknown, inDb?: unknown }[],
+ *   diffs?: { what?: string, inMigrations?: unknown, inDb?: unknown, soft?: boolean }[],
+ *   def?: ReportItem,
+ *   owner?: string | null,
+ *   suggestion?: { role?: string, why?: string, values?: string[] } | null,
+ *   callers?: string[],
+ *   where?: string,
+ *   kind?: string,
+ *   baseline?: string[],
+ *   columns?: { column?: string, role?: string, inMigrations?: string, inDb?: string }[],
+ *   rls?: boolean,
+ *   force?: boolean,
+ *   cmd?: string,
+ *   permissive?: boolean,
+ *   using?: string | null,
+ *   usingRaw?: string | null,
+ *   check?: string | null,
+ *   checkRaw?: string | null,
+ *   event?: string,
+ *   tags?: string[],
+ *   fn?: string | null,
+ *   enabled?: string,
+ *   timing?: string | null,
+ *   events?: string[],
+ *   updateColumns?: string[],
+ *   level?: string,
+ *   whenRaw?: string | null,
+ *   searchPathInMigrations?: string | null,
+ *   searchPathInDb?: string | null,
+ *   inMigrations?: unknown,
+ *   inDb?: unknown,
+ *   excusedByDefinerCaller?: boolean,
+ *   file?: string | null,
+ *   line?: number,
+ *   why?: string,
+ *   attrs?: unknown
+ * }} ReportItem
+ * @typedef {{
+ *   onlyInMigrations: ReportItem[],
+ *   onlyInDb: ReportItem[],
+ *   different: ReportItem[],
+ *   manual?: ReportItem[]
+ * }} ReportCompare
+ * @typedef {{
+ *   result: import('./types').CompareResult,
+ *   expectedInfo: import('./types').ExpectedImage,
+ *   actualInfo: { functions: Map<string, unknown>, tables?: Map<string, unknown>, policies?: Map<string, unknown> },
+ *   target: string,
+ *   options: import('./types').CliOptions,
+ *   lang?: string,
+ *   intent?: import('./types').CompareItem[] | null,
+ *   tableResult?: import('./types').CompareResult | null,
+ *   policyResult?: import('./types').CompareResult | null,
+ *   secdef?: import('./types').CompareItem[] | null,
+ *   tableGrants?: import('./types').CompareItem[] | null,
+ *   triggerResult?: import('./types').CompareResult | null,
+ *   eventTriggerResult?: import('./types').CompareResult | null,
+ *   rlsIntent?: import('./types').CompareItem[] | null
+ * }} ReportCtx
+ */
+
+/**
+ * @param {unknown} v
+ * @returns {ReportItem | null | undefined}
+ */
+function asItem(v) {
+  if (v == null) return v;
+  if (typeof v !== 'object') return null;
+  return /** @type {ReportItem} */ (v);
+}
+
+/**
+ * @param {string} role
+ * @returns {string}
+ */
 function q(role) {
   return ROLE_OK.test(role) ? role : '"' + role.replace(/"/g, '""') + '"';
 }
@@ -26,12 +148,22 @@ const { enabledText, total } = require('./compare');
 
 const RULE = '-'.repeat(74);
 
+/**
+ * @param {ReportCtx | null | undefined} ctx
+ * @returns {Lang}
+ */
 function langOf(ctx) {
   if (ctx && ctx.options && ctx.options.lang === 'pl') return 'pl';
   if (ctx && ctx.lang === 'pl') return 'pl';
   return 'en';
 }
 
+/**
+ * @param {string} lang
+ * @param {string} en
+ * @param {string} pl
+ * @returns {string}
+ */
 function tr(lang, en, pl) {
   return lang === 'pl' ? pl : en;
 }
@@ -93,12 +225,22 @@ const NOTE_TEXT = {
     'the setting recommended in the Postgres documentation',
 };
 
+/**
+ * @param {string} lang
+ * @param {unknown} value
+ * @returns {string}
+ */
 function show(lang, value) {
   if (value == null) return '';
   const s = String(value);
-  if (TOKEN[s]) return TOKEN[s][lang] || TOKEN[s].en;
+  if (Object.prototype.hasOwnProperty.call(TOKEN, s)) {
+    const token = TOKEN[/** @type {keyof typeof TOKEN} */ (s)];
+    return (lang === 'pl' ? token.pl : token.en) || token.en;
+  }
   if (lang !== 'pl' && s.includes('(nic)')) return s.split('(nic)').join('(none)');
-  if (lang !== 'pl' && NOTE_TEXT[s]) return NOTE_TEXT[s];
+  if (lang !== 'pl' && Object.prototype.hasOwnProperty.call(NOTE_TEXT, s)) {
+    return NOTE_TEXT[/** @type {keyof typeof NOTE_TEXT} */ (s)];
+  }
   if (lang !== 'pl') {
     const grantAll = /^(GRANT|REVOKE) ON ALL ([A-Z]+) IN SCHEMA — obejmuje funkcje, ale nie jest modelowane wprost$/.exec(s);
     if (grantAll) {
@@ -120,9 +262,14 @@ function show(lang, value) {
   return s;
 }
 
+/**
+ * @param {ReportCtx} ctx
+ * @returns {string}
+ */
 function renderReport(ctx) {
   const lang = langOf(ctx);
   const { result, expectedInfo, actualInfo, target, options } = ctx;
+  /** @type {string[]} */
   const L = [];
 
   L.push(tr(lang,
@@ -143,12 +290,12 @@ function renderReport(ctx) {
   if (tbl) {
     L.push('           ' + ctx.expectedInfo.tables.size
       + tr(lang, ' tables in migrations, ', ' tabel w migracjach, ')
-      + ctx.actualInfo.tables.size + tr(lang, ' in the database', ' w bazie'));
+      + (ctx.actualInfo.tables || new Map()).size + tr(lang, ' in the database', ' w bazie'));
   }
   if (ctx.policyResult) {
     L.push('           ' + ctx.expectedInfo.policies.size
       + tr(lang, ' policies in migrations, ', ' polityk w migracjach, ')
-      + ctx.actualInfo.policies.size + tr(lang, ' in the database', ' w bazie'));
+      + (ctx.actualInfo.policies || new Map()).size + tr(lang, ' in the database', ' w bazie'));
   }
   // This line is the only place a reader learns WHAT was checked. If a check
   // ran, it must be named here — otherwise "clean" means less than it appears.
@@ -181,8 +328,8 @@ function renderReport(ctx) {
   const tgCount = (ctx.tableGrants || []).length;
   const trCount = (ctx.triggerResult ? total(ctx.triggerResult) : 0)
     + (ctx.eventTriggerResult ? total(ctx.eventTriggerResult) : 0);
-  const manCount = (ctx.triggerResult ? ctx.triggerResult.manual.length : 0)
-    + (ctx.eventTriggerResult ? ctx.eventTriggerResult.manual.length : 0);
+  const manCount = (ctx.triggerResult ? (ctx.triggerResult.manual || []).length : 0)
+    + (ctx.eventTriggerResult ? (ctx.eventTriggerResult.manual || []).length : 0);
 
   if (n === 0 && intent.length === 0 && nt === 0 && np === 0 && bareCount === 0 && sdCount === 0 && tgCount === 0 && trCount === 0) {
     L.push(tr(lang, 'CLEAN.', 'CZYSTO.'));
@@ -246,22 +393,22 @@ function renderReport(ctx) {
   section(L, tr(lang, 'IN BOTH, BUT DIFFERENT', 'JEST W OBU, ALE INACZEJ'), result.different.length, () => {
     for (const d of result.different) {
       L.push('  ' + d.text);
-      for (const r of d.roles) {
+      for (const r of records(d.roles)) {
         if (r.kind === 'brak-w-bazie') {
-          L.push('      ' + pad(q(r.role)) + tr(lang,
+          L.push('      ' + pad(q(String(r.role || ''))) + tr(lang,
             ' migrations grant EXECUTE, the database does NOT have this grant',
             ' migracja nadaje EXECUTE, w bazie tego nadania NIE MA'));
         } else if (r.kind === 'brak-w-migracji') {
-          L.push('      ' + pad(q(r.role)) + tr(lang,
+          L.push('      ' + pad(q(String(r.role || ''))) + tr(lang,
             ' the database has EXECUTE, the migrations do NOT have this grant',
             ' baza ma EXECUTE, w migracjach tego nadania NIE MA'));
         } else {
-          L.push('      ' + pad(q(r.role)) + ' WITH GRANT OPTION: '
+          L.push('      ' + pad(q(String(r.role || ''))) + ' WITH GRANT OPTION: '
             + tr(lang, 'migrations ', 'migracja ') + yn(lang, r.inMigrations)
             + tr(lang, ', database ', ', baza ') + yn(lang, r.inDb));
         }
       }
-      for (const at of d.attrs || []) {
+      for (const at of records(d.attrs)) {
         L.push('      ' + show(lang, at.what));
         L.push(tr(lang, '          migrations: ', '          migracje: ') + show(lang, at.inMigrations));
         L.push(tr(lang, '          database  : ', '          baza    : ') + show(lang, at.inDb));
@@ -283,9 +430,9 @@ function renderReport(ctx) {
         : tr(lang,
           'migrations grant privileges on it, but never create it',
           'migracje nadaja jej uprawnienia, ale nigdzie jej nie tworza')));
-      if (d.roles.length) {
+      if (strings(d.roles).length) {
         L.push(tr(lang, '      migrations grant EXECUTE to: ', '      migracje nadaja EXECUTE dla: ')
-          + d.roles.join(', '));
+          + strings(d.roles).join(', '));
       }
       L.push('');
     }
@@ -297,7 +444,7 @@ function renderReport(ctx) {
       L.push(tr(lang, '      owner: ', '      wlasciciel: ') + d.owner
         + (d.securityDefiner ? ', SECURITY DEFINER' : '')
         + tr(lang, '; EXECUTE for: ', '; EXECUTE dla: ')
-        + (d.roles.length ? d.roles.join(', ') : tr(lang, '(nobody except the owner)', '(nikt poza wlascicielem)')));
+        + (strings(d.roles).length ? strings(d.roles).join(', ') : tr(lang, '(nobody except the owner)', '(nikt poza wlascicielem)')));
       L.push('');
     }
   });
@@ -337,7 +484,7 @@ function renderReport(ctx) {
 
       if (f.excusedByDefinerCaller) {
         L.push(tr(lang, '      called from SECURITY DEFINER: ', '      wolana z SECURITY DEFINER: ')
-          + f.callers.join(', '));
+          + strings(f.callers).join(', '));
         L.push(tr(lang,
           '      during that call the current user is the owner, so missing',
           '      przy takim wywolaniu biezacym uzytkownikiem jest wlasciciel,'));
@@ -345,8 +492,8 @@ function renderReport(ctx) {
           '      grants may be intentional — check, and if so add it to --allow-owner-only',
           '      wiec brak nadan moze byc zamierzony — sprawdz i, jesli tak,'));
         if (lang === 'pl') L.push('      dopisz ja do --allow-owner-only');
-      } else if (f.callers.length) {
-        L.push(tr(lang, '      called from: ', '      wolana z: ') + f.callers.join(', '));
+      } else if (strings(f.callers).length) {
+        L.push(tr(lang, '      called from: ', '      wolana z: ') + strings(f.callers).join(', '));
       } else {
         L.push(tr(lang,
           '      no other SQL function calls it — the caller is outside the database',
@@ -356,12 +503,12 @@ function renderReport(ctx) {
           '      (edge function, klient), a on nie jest wlascicielem'));
       }
 
-      if (f.suggestion && !f.excusedByDefinerCaller) {
+      if (suggestionOf(f.suggestion) && !f.excusedByDefinerCaller) {
         L.push(tr(lang,
           '      the missing half of the pair is most likely:',
           '      brakujaca polowa pary najpewniej brzmi:'));
-        L.push('        grant execute on function ' + f.text + ' to ' + q(f.suggestion.role) + ';');
-        L.push(tr(lang, '      (hint from: ', '      (podpowiedz z: ') + show(lang, f.suggestion.why) + ')');
+        L.push('        grant execute on function ' + f.text + ' to ' + q(String((suggestionOf(f.suggestion) || {}).role || '')) + ';');
+        L.push(tr(lang, '      (hint from: ', '      (podpowiedz z: ') + show(lang, (suggestionOf(f.suggestion) || {}).why) + ')');
       }
       L.push('');
     }
@@ -371,7 +518,7 @@ function renderReport(ctx) {
     section(L, tr(lang, 'TABLES — IN BOTH, BUT DIFFERENT', 'TABELE — JEST W OBU, ALE INACZEJ'), tbl.different.length, () => {
       for (const d of tbl.different) {
         L.push('  ' + d.text);
-        for (const f of d.flags) {
+        for (const f of records(d.flags)) {
           if (f.flag === 'rls') {
             L.push('      ROW LEVEL SECURITY   '
               + tr(lang, 'migrations: ', 'migracje: ') + onoff(lang, f.inMigrations)
@@ -454,16 +601,16 @@ function renderReport(ctx) {
     L.push('');
     for (const d of tg) {
       L.push('  ' + d.text);
-      if (d.baseline.length) {
+      if (strings(d.baseline).length) {
         L.push(tr(lang, '      new-table baseline: ', '      linia bazowa nowej tabeli: ')
-          + d.baseline.map((entry) => show(lang, entry)).join('; '));
+          + strings(d.baseline).map((entry) => show(lang, entry)).join('; '));
       }
-      for (const r of d.roles) {
+      for (const r of records(d.roles)) {
         L.push(tr(lang, '      role ', '      rola ') + r.role);
         L.push(tr(lang, '          migrations: ', '          migracje: ') + show(lang, r.inMigrations));
         L.push(tr(lang, '          database  : ', '          baza    : ') + show(lang, r.inDb));
       }
-      for (const c of d.columns) {
+      for (const c of records(d.columns)) {
         L.push(tr(lang, '      column ', '      kolumna ') + c.column
           + tr(lang, ', role ', ', rola ') + c.role);
         L.push(tr(lang, '          migrations: ', '          migracje: ') + show(lang, c.inMigrations));
@@ -479,7 +626,7 @@ function renderReport(ctx) {
     section(L, tr(lang, 'POLICIES — IN BOTH, BUT DIFFERENT', 'POLITYKI — JEST W OBU, ALE INACZEJ'), pol.different.length, () => {
       for (const d of pol.different) {
         L.push('  ' + d.text);
-        for (const f of d.diffs) {
+        for (const f of records(d.diffs)) {
           L.push('      ' + show(lang, f.what));
           L.push(tr(lang, '          migrations: ', '          migracje: ') + show(lang, f.inMigrations));
           L.push(tr(lang, '          database  : ', '          baza    : ') + show(lang, f.inDb));
@@ -500,7 +647,7 @@ function renderReport(ctx) {
     section(L, tr(lang, 'POLICIES — IN MIGRATIONS, NOT IN THE DATABASE', 'POLITYKI — JEST W MIGRACJI, NIE MA W BAZIE'), pol.onlyInMigrations.length, () => {
       for (const d of pol.onlyInMigrations) {
         L.push('  ' + d.text);
-        L.push('      ' + d.cmd + tr(lang, ' for ', ' dla ') + d.roles.join(', ')
+        L.push('      ' + d.cmd + tr(lang, ' for ', ' dla ') + strings(d.roles).join(', ')
           + (d.declaredIn ? tr(lang, '; created in ', '; utworzona w ') + d.declaredIn : ''));
         L.push(tr(lang,
           '      This policy is NOT in production — if the table has RLS,',
@@ -515,7 +662,7 @@ function renderReport(ctx) {
     section(L, tr(lang, 'POLICIES — IN THE DATABASE, NOT IN MIGRATIONS', 'POLITYKI — JEST W BAZIE, NIE MA W MIGRACJI'), pol.onlyInDb.length, () => {
       for (const d of pol.onlyInDb) {
         L.push('  ' + d.text);
-        L.push('      ' + d.cmd + tr(lang, ' for ', ' dla ') + d.roles.join(', ')
+        L.push('      ' + d.cmd + tr(lang, ' for ', ' dla ') + strings(d.roles).join(', ')
           + (d.permissive ? ', permissive' : ', restrictive'));
         L.push(tr(lang,
           '      A fresh environment will not get it — access there will be narrower',
@@ -529,7 +676,10 @@ function renderReport(ctx) {
   const trg = ctx.triggerResult;
   const evt = ctx.eventTriggerResult;
   if (trg || evt) {
-    const both = (f) => [...(trg ? trg[f] : []), ...(evt ? evt[f] : [])];
+    /**
+     * @param {'onlyInDb' | 'onlyInMigrations' | 'different' | 'manual'} f
+     */
+    const both = (f) => [...(trg ? (trg[f] || []) : []), ...(evt ? (evt[f] || []) : [])];
 
     section(L, tr(lang, 'TRIGGERS — IN THE DATABASE, NOT IN MIGRATIONS', 'WYZWALACZE — JEST W BAZIE, NIE MA W MIGRACJI'), both('onlyInDb').length, () => {
       L.push(tr(lang,
@@ -544,7 +694,7 @@ function renderReport(ctx) {
       L.push('');
       for (const d of both('onlyInDb')) {
         L.push('  ' + d.text + '   [' + show(lang, d.kind) + ']');
-        L.push('      ' + describeDef(lang, d.def));
+        L.push('      ' + describeDef(lang, asItem(d.def)));
         if (d.kind === 'zdarzeniowy') {
           L.push(tr(lang,
             '      CREATE EVENT TRIGGER requires a superuser, so `supabase db push`',
@@ -566,7 +716,7 @@ function renderReport(ctx) {
     section(L, tr(lang, 'TRIGGERS — IN MIGRATIONS, NOT IN THE DATABASE', 'WYZWALACZE — JEST W MIGRACJI, NIE MA W BAZIE'), both('onlyInMigrations').length, () => {
       for (const d of both('onlyInMigrations')) {
         L.push('  ' + d.text);
-        L.push('      ' + describeDef(lang, d.def));
+        L.push('      ' + describeDef(lang, asItem(d.def)));
         if (d.declaredIn) L.push(tr(lang, '      created in: ', '      utworzony w: ') + d.declaredIn);
         L.push(tr(lang,
           '      The migration creates it, the database does not — the function never fires.',
@@ -578,7 +728,7 @@ function renderReport(ctx) {
     section(L, tr(lang, 'TRIGGERS — IN BOTH, BUT DIFFERENT', 'WYZWALACZE — JEST W OBU, ALE INACZEJ'), both('different').length, () => {
       for (const d of both('different')) {
         L.push('  ' + d.text);
-        for (const f of d.diffs) {
+        for (const f of records(d.diffs)) {
           L.push('      ' + show(lang, f.what));
           L.push(tr(lang, '          migrations: ', '          migracje: ') + show(lang, f.inMigrations));
           L.push(tr(lang, '          database  : ', '          baza    : ') + show(lang, f.inDb));
@@ -613,7 +763,7 @@ function renderReport(ctx) {
       L.push('');
       for (const d of man) {
         L.push('  ' + d.text + '   [' + show(lang, d.kind) + ']');
-        L.push('      ' + describeDef(lang, d.def));
+        L.push('      ' + describeDef(lang, asItem(d.def)));
         L.push('');
       }
     }
@@ -660,8 +810,8 @@ function renderReport(ctx) {
       if (f.declaredIn) L.push(tr(lang, '      created in: ', '      utworzona w: ') + f.declaredIn);
       L.push(tr(lang, '      fix:', '      poprawka:'));
       L.push('        alter function ' + f.text + ' set search_path = '
-        + f.suggestion.values.join(', ') + ';');
-      L.push('      (' + show(lang, f.suggestion.why) + ')');
+        + ((suggestionOf(f.suggestion) || {}).values || []).join(', ') + ';');
+      L.push('      (' + show(lang, (suggestionOf(f.suggestion) || {}).why) + ')');
       L.push('');
     }
   });
@@ -700,17 +850,20 @@ function renderReport(ctx) {
   // Index by rule. It comes from THE SAME function as SARIF output
   // (src/sarif.js, collectFindings()), so the two outputs cannot drift —
   // and the identifier you see here is the one you grep for in Security.
+  /** @type {import('./types').Finding[]} */
   let findingIndex = [];
   try {
-    findingIndex = require('./sarif').collectFindings(ctx);
+    findingIndex = require('./sarif').collectFindings(ctx, lang);
   } catch { findingIndex = []; }
   if (findingIndex.length) {
     L.push(tr(lang, 'FINDINGS BY RULE', 'ZGLOSZENIA WEDLUG REGUL') + '  (' + findingIndex.length + ')');
     L.push(RULE);
+    /** @type {Map<string, import('./types').Finding[]>} */
     const byRule = new Map();
     for (const z of findingIndex) {
-      if (!byRule.has(z.ruleId)) byRule.set(z.ruleId, []);
-      byRule.get(z.ruleId).push(z);
+      const bucket = byRule.get(z.ruleId);
+      if (bucket) bucket.push(z);
+      else byRule.set(z.ruleId, [z]);
     }
     for (const [id, list] of [...byRule].sort()) {
       L.push('  ' + id + '   (' + list.length + ')');
@@ -744,6 +897,12 @@ function renderReport(ctx) {
   return L.join('\n');
 }
 
+/**
+ * @param {string[]} L
+ * @param {string} title
+ * @param {number} count
+ * @param {() => void} body
+ */
 function section(L, title, count, body) {
   if (!count) return;
   L.push(title + '  (' + count + ')');
@@ -751,28 +910,54 @@ function section(L, title, count, body) {
   body();
 }
 
+/**
+ * @param {string} s
+ * @returns {string}
+ */
 function pad(s) {
   return (s + '                    ').slice(0, Math.max(16, s.length + 1));
 }
 
+/**
+ * @param {string} lang
+ * @param {unknown} b
+ * @returns {string}
+ */
 function yn(lang, b) { return b ? tr(lang, 'yes', 'tak') : tr(lang, 'no', 'nie'); }
 
+/**
+ * @param {string} lang
+ * @param {unknown} b
+ * @returns {string}
+ */
 function onoff(lang, b) {
   return b ? tr(lang, 'ON', 'WLACZONE') : tr(lang, 'off', 'wylaczone');
 }
 
+/**
+ * @param {string} lang
+ * @param {Touch[] | undefined} touched
+ * @returns {string | null}
+ */
 function lastTouch(lang, touched) {
   if (!touched || !touched.length) return null;
   const t = touched[touched.length - 1];
-  return t.file + ':' + t.line + ' (' + t.kind + ' ' + t.roles.join(', ') + ')';
+  if (!t) return null;
+  return t.file + ':' + t.line + ' (' + t.kind + ' ' + (t.roles || []).join(', ') + ')';
 }
 
+/**
+ * @param {string} lang
+ * @param {Touch[] | undefined} touched
+ * @returns {string | null}
+ */
 function lastRevoke(lang, touched) {
   if (!touched) return null;
   for (let i = touched.length - 1; i >= 0; i--) {
-    if (touched[i].kind === 'revoke') {
-      return touched[i].file + ':' + touched[i].line
-        + tr(lang, ' (from ', ' (od ') + touched[i].roles.join(', ') + ')';
+    const item = touched[i];
+    if (item && item.kind === 'revoke') {
+      return item.file + ':' + item.line
+        + tr(lang, ' (from ', ' (od ') + (item.roles || []).join(', ') + ')';
     }
   }
   return null;
@@ -780,9 +965,14 @@ function lastRevoke(lang, touched) {
 
 // --- repair migration -------------------------------------------------------
 
+/**
+ * @param {ReportCtx} ctx
+ * @returns {string}
+ */
 function renderFix(ctx) {
   const lang = langOf(ctx);
   const { result } = ctx;
+  /** @type {string[]} */
   const L = [];
   const stamp = timestamp();
 
@@ -827,9 +1017,9 @@ function renderFix(ctx) {
   let wrote = false;
 
   for (const d of result.different) {
-    const add = d.roles.filter((r) => r.kind === 'brak-w-bazie');
-    const del = d.roles.filter((r) => r.kind === 'brak-w-migracji');
-    const go = d.roles.filter((r) => r.kind === 'inna-opcja-nadawania');
+    const add = records(d.roles).filter((r) => r.kind === 'brak-w-bazie');
+    const del = records(d.roles).filter((r) => r.kind === 'brak-w-migracji');
+    const go = records(d.roles).filter((r) => r.kind === 'inna-opcja-nadawania');
     if (!add.length && !del.length && !go.length) continue;
     wrote = true;
 
@@ -843,7 +1033,7 @@ function renderFix(ctx) {
     }
     L.push('-- ' + '-'.repeat(70));
     for (const r of add) {
-      L.push('grant execute on function ' + d.text + ' to ' + q(r.role) + ';');
+      L.push('grant execute on function ' + d.text + ' to ' + q(String(r.role || '')) + ';');
     }
     for (const r of del) {
       L.push(tr(lang,
@@ -852,14 +1042,14 @@ function renderFix(ctx) {
       L.push(tr(lang,
         '-- do NOT run the line below — add the grant to a migration instead.',
         '-- NIE wykonuj ponizszej linii — dopisz zamiast tego grant do migracji.'));
-      L.push('revoke execute on function ' + d.text + ' from ' + q(r.role) + ';');
+      L.push('revoke execute on function ' + d.text + ' from ' + q(String(r.role || '')) + ';');
     }
     for (const r of go) {
       if (r.inMigrations) {
-        L.push('grant execute on function ' + d.text + ' to ' + q(r.role) + ' with grant option;');
+        L.push('grant execute on function ' + d.text + ' to ' + q(String(r.role || '')) + ' with grant option;');
       } else {
-        L.push('revoke grant option for execute on function ' + d.text + ' from ' + q(r.role) + ';');
-        L.push('grant execute on function ' + d.text + ' to ' + q(r.role) + ';');
+        L.push('revoke grant option for execute on function ' + d.text + ' from ' + q(String(r.role || '')) + ';');
+        L.push('grant execute on function ' + d.text + ' to ' + q(String(r.role || '')) + ';');
       }
     }
     L.push('');
@@ -914,7 +1104,7 @@ function renderFix(ctx) {
       L.push('-- ' + '-'.repeat(70));
       L.push(tr(lang, '-- TABLE: ', '-- TABELA: ') + d.text);
       L.push('-- ' + '-'.repeat(70));
-      for (const f of d.flags) {
+      for (const f of records(d.flags)) {
         if (f.flag === 'rls') {
           if (f.inMigrations) L.push('alter table ' + d.text + ' enable row level security;');
           else {
@@ -960,8 +1150,7 @@ function renderFix(ctx) {
     }
   }
 
-  for (const kind of ['triggerResult', 'eventTriggerResult']) {
-    const res = ctx[kind];
+  for (const res of [ctx.triggerResult, ctx.eventTriggerResult]) {
     if (!res) continue;
     for (const d of [...res.different, ...res.onlyInMigrations]) {
       if (!d.def) continue;
@@ -969,7 +1158,7 @@ function renderFix(ctx) {
       L.push('-- ' + '-'.repeat(70));
       L.push(tr(lang, '-- TRIGGER: ', '-- WYZWALACZ: ') + d.text);
       if (d.diffs) {
-        for (const f of d.diffs) {
+        for (const f of records(d.diffs)) {
           L.push('-- ' + show(lang, f.what) + ': '
             + tr(lang, 'migrations=', 'migracje=') + show(lang, f.inMigrations)
             + tr(lang, ' database=', ' baza=') + show(lang, f.inDb));
@@ -979,14 +1168,14 @@ function renderFix(ctx) {
         '-- The statements below restore the attachment FROM THE MIGRATIONS.',
         '-- Ponizsze odtwarza podpiecie Z MIGRACJI.'));
       L.push('-- ' + '-'.repeat(70));
-      L.push(renderTrigger(d.def));
+      L.push(renderTrigger(asItem(d.def) || {}));
       L.push('');
     }
     for (const d of res.onlyInDb) {
       wrote = true;
       L.push('-- ' + '-'.repeat(70));
       L.push(tr(lang, '-- TRIGGER IN THE DATABASE, NOT IN MIGRATIONS: ', '-- WYZWALACZ W BAZIE, NIE W MIGRACJACH: ') + d.text);
-      L.push('-- ' + describeDef(lang, d.def));
+      L.push('-- ' + describeDef(lang, asItem(d.def)));
       L.push(tr(lang,
         '-- A fresh environment will not get it. The right repair is to add it to',
         '-- Swieze srodowisko go nie dostanie. Wlasciwa naprawa to dopisanie go'));
@@ -1009,7 +1198,7 @@ function renderFix(ctx) {
       L.push('-- ' + '-'.repeat(70));
       L.push(tr(lang, '-- POLICY: ', '-- POLITYKA: ') + d.text);
       if (d.diffs) {
-        for (const f of d.diffs) {
+        for (const f of records(d.diffs)) {
           L.push('-- ' + show(lang, f.what) + ': '
             + tr(lang, 'migrations=', 'migracje=') + show(lang, f.inMigrations)
             + tr(lang, ' database=', ' baza=') + show(lang, f.inDb));
@@ -1022,19 +1211,19 @@ function renderFix(ctx) {
         '-- database is right, do not run this — fix the migration.',
         '-- nie wykonuj tego — popraw migracje.'));
       L.push('-- ' + '-'.repeat(70));
-      L.push(renderPolicy(d.def));
+      L.push(renderPolicy(asItem(d.def) || {}));
       L.push('');
     }
     for (const d of pol.onlyInDb) {
       wrote = true;
       L.push('-- ' + '-'.repeat(70));
       L.push(tr(lang, '-- POLICY IN THE DATABASE, NOT IN MIGRATIONS: ', '-- POLITYKA W BAZIE, NIE W MIGRACJACH: ') + d.text);
-      L.push('-- ' + d.cmd + tr(lang, ' for ', ' dla ') + d.roles.join(', ')
+      L.push('-- ' + d.cmd + tr(lang, ' for ', ' dla ') + strings(d.roles).join(', ')
         + tr(lang, '. A fresh environment will not get it.', '. Swieze srodowisko jej nie dostanie.'));
       L.push(tr(lang,
         '-- The right repair is to add it to a migration, not to drop it.',
         '-- Wlasciwa naprawa to dopisanie jej do migracji, nie usuniecie.'));
-      L.push('-- drop policy if exists "' + d.text.split('"')[1] + '" on ' + d.table + ';');
+      L.push('-- drop policy if exists "' + String(d.text || '').split('"')[1] + '" on ' + d.table + ';');
       L.push('-- ' + '-'.repeat(70));
       L.push('');
     }
@@ -1048,17 +1237,17 @@ function renderFix(ctx) {
       '-- The statements below bring the database to the state described by the migrations.',
       '-- Ponizsze doprowadza baze do stanu opisanego przez migracje.'));
     L.push('-- ' + '-'.repeat(70));
-    for (const r2 of d.roles) {
-      L.push('revoke all on table ' + d.text + ' from ' + q(r2.role) + ';');
+    for (const r2 of records(d.roles)) {
+      L.push('revoke all on table ' + d.text + ' from ' + q(String(r2.role || '')) + ';');
       if (r2.inMigrations !== '(nic)') {
-        L.push('grant ' + r2.inMigrations + ' on table ' + d.text + ' to ' + q(r2.role) + ';');
+        L.push('grant ' + r2.inMigrations + ' on table ' + d.text + ' to ' + q(String(r2.role || '')) + ';');
       }
     }
-    for (const c of d.columns) {
+    for (const c of records(d.columns)) {
       if (c.inMigrations !== '(nic)') {
-        L.push('grant ' + c.inMigrations + ' (' + c.column + ') on table ' + d.text + ' to ' + q(c.role) + ';');
+        L.push('grant ' + c.inMigrations + ' (' + c.column + ') on table ' + d.text + ' to ' + q(String(c.role || '')) + ';');
       } else {
-        L.push('revoke ' + c.inDb + ' (' + c.column + ') on table ' + d.text + ' from ' + q(c.role) + ';');
+        L.push('revoke ' + c.inDb + ' (' + c.column + ') on table ' + d.text + ' from ' + q(String(c.role || '')) + ';');
       }
     }
     L.push('');
@@ -1071,7 +1260,7 @@ function renderFix(ctx) {
     if (f.searchPathInDb !== null) {
       L.push(tr(lang, '-- currently in the database: ', '-- w bazie teraz: ') + show(lang, f.searchPathInDb));
     }
-    L.push('-- ' + show(lang, f.suggestion.why));
+    L.push('-- ' + show(lang, (suggestionOf(f.suggestion) || {}).why));
     L.push(tr(lang,
       '-- Changes ONLY the setting: it does not touch the body, signature, owner, or grants.',
       '-- Zmienia SAMO ustawienie: nie rusza ciala, podpisu, wlasciciela ani nadan.'));
@@ -1082,7 +1271,7 @@ function renderFix(ctx) {
       '-- this function is ever replaced, the fix must land there as well.',
       '-- ta funkcja bedzie kiedys podmieniana, poprawka musi trafic takze tam.'));
     L.push('-- ' + '-'.repeat(70));
-    L.push('alter function ' + f.text + ' set search_path = ' + f.suggestion.values.join(', ') + ';');
+    L.push('alter function ' + f.text + ' set search_path = ' + ((suggestionOf(f.suggestion) || {}).values || []).join(', ') + ';');
     L.push('');
   }
 
@@ -1118,12 +1307,12 @@ function renderFix(ctx) {
     if (rev) L.push(tr(lang, '-- revoke without a matching grant: ', '-- revoke bez pary: ') + rev);
     if (f.excusedByDefinerCaller) {
       L.push(tr(lang,
-        '-- NOTE: called from SECURITY DEFINER (' + f.callers.join(', ') + '), so missing',
-        '-- UWAGA: wolana z SECURITY DEFINER (' + f.callers.join(', ') + '), wiec brak'));
+        '-- NOTE: called from SECURITY DEFINER (' + strings(f.callers).join(', ') + '), so missing',
+        '-- UWAGA: wolana z SECURITY DEFINER (' + strings(f.callers).join(', ') + '), wiec brak'));
       L.push(tr(lang,
         '-- grants may be intentional. Check before granting anything.',
         '-- nadan moze byc zamierzony. Sprawdz, zanim cokolwiek nadasz.'));
-    } else if (!f.callers.length) {
+    } else if (!strings(f.callers).length) {
       L.push(tr(lang,
         '-- No SQL function calls it, so the caller is outside the database and is NOT',
         '-- Zadna funkcja SQL jej nie wola, wiec wolajacy jest poza baza i NIE jest'));
@@ -1132,10 +1321,10 @@ function renderFix(ctx) {
         '-- wlascicielem. Sprawdz, jaka rola laczy sie wolajacy, i nadaj EXECUTE jej.'));
     }
     L.push('-- ' + '-'.repeat(70));
-    if (f.suggestion && !f.excusedByDefinerCaller) {
-      L.push(tr(lang, '-- Hint from: ', '-- Podpowiedz z: ') + show(lang, f.suggestion.why)
+    if (suggestionOf(f.suggestion) && !f.excusedByDefinerCaller) {
+      L.push(tr(lang, '-- Hint from: ', '-- Podpowiedz z: ') + show(lang, (suggestionOf(f.suggestion) || {}).why)
         + tr(lang, '. CONFIRM it before you run it.', '. POTWIERDZ ja, zanim wykonasz.'));
-      L.push('grant execute on function ' + f.text + ' to ' + q(f.suggestion.role) + ';');
+      L.push('grant execute on function ' + f.text + ' to ' + q(String((suggestionOf(f.suggestion) || {}).role || '')) + ';');
     } else {
       L.push('-- grant execute on function ' + f.text + ' to '
         + tr(lang, '<role>', '<rola>') + ';');
@@ -1154,6 +1343,11 @@ function renderFix(ctx) {
   return L.join('\n');
 }
 
+/**
+ * @param {string} lang
+ * @param {ReportItem | null | undefined} d
+ * @returns {string}
+ */
 function describeDef(lang, d) {
   if (!d) return '';
   if (d.event) {
@@ -1168,6 +1362,10 @@ function describeDef(lang, d) {
     + (d.enabled && d.enabled !== 'O' ? '   [' + show(lang, enabledText(d.enabled)) + ']' : '');
 }
 
+/**
+ * @param {ReportItem} d
+ * @returns {string}
+ */
 function renderTrigger(d) {
   if (d.event) {
     return 'drop event trigger if exists ' + d.name + ';\n'
@@ -1178,7 +1376,7 @@ function renderTrigger(d) {
   }
   return 'drop trigger if exists ' + d.name + ' on ' + d.schema + '.' + d.table + ';\n'
     + 'create trigger ' + d.name + '\n'
-    + '  ' + d.timing + ' ' + d.events.join(' or ')
+    + '  ' + d.timing + ' ' + strings(d.events).join(' or ')
     + (d.updateColumns && d.updateColumns.length ? ' of ' + d.updateColumns.join(', ') : '')
     + ' on ' + d.schema + '.' + d.table + '\n'
     + '  for each ' + d.level
@@ -1186,8 +1384,13 @@ function renderTrigger(d) {
     + '\n  execute function ' + d.fn + '();';
 }
 
+/**
+ * @param {ReportItem} p
+ * @returns {string}
+ */
 function renderPolicy(p) {
   const tbl = p.schema + '.' + p.table;
+  /** @type {string[]} */
   const L = [
     'drop policy if exists "' + p.name + '" on ' + tbl + ';',
     'create policy "' + p.name + '"',
@@ -1195,13 +1398,21 @@ function renderPolicy(p) {
   ];
   if (!p.permissive) L.push('  as restrictive');
   if (p.cmd && p.cmd !== 'all') L.push('  for ' + p.cmd);
-  L.push('  to ' + p.roles.map(q).join(', '));
+  L.push('  to ' + (Array.isArray(p.roles) ? p.roles.map((role) => q(String(role))).join(', ') : ''));
   if (p.usingRaw || p.using) L.push('  using (' + (p.usingRaw || p.using) + ')');
   if (p.checkRaw || p.check) L.push('  with check (' + (p.checkRaw || p.check) + ')');
   return L.join('\n') + ';';
 }
 
+/**
+ * @param {Date} [d]
+ * @returns {string}
+ */
 function timestamp(d = new Date()) {
+  /**
+   * @param {number} x
+   * @param {number} [n]
+   */
   const p = (x, n = 2) => String(x).padStart(n, '0');
   return d.getUTCFullYear() + p(d.getUTCMonth() + 1) + p(d.getUTCDate())
     + p(d.getUTCHours()) + p(d.getUTCMinutes()) + p(d.getUTCSeconds());

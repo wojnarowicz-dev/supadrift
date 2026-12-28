@@ -19,6 +19,9 @@
 // decision, and an alert that blocks gets switched off after a week and then
 // reports nothing at all.
 
+/** @typedef {import('./types').RuleDef} RuleDef */
+
+/** @type {RuleDef[]} */
 const RULES = [
   {
     id: 'supadrift/function-grant-drift',
@@ -171,8 +174,12 @@ const RULES = [
 const { DRIFT_META, enrichRules } = require('./rule-meta');
 
 const ENRICHED = enrichRules(RULES, DRIFT_META);
+/** @type {Map<string, RuleDef>} */
 const BY_ID = new Map(ENRICHED.map((r) => [r.id, r]));
 
+/**
+ * @param {string} id
+ */
 function rule(id) {
   const r = BY_ID.get(id);
   if (!r) throw new Error('nieznana regula: ' + id);
