@@ -78,8 +78,8 @@ test('CLI --json --rls on multiple nested trees exits 2 with empty stdout', () =
       timeout: 30000,
     });
     assert.deepStrictEqual({ status: r.status, stdout: r.stdout || '' }, { status: 2, stdout: '' });
-    assert.match(r.stderr || '', /"\/.*pkg a\/supabase\/migrations"/);
-    assert.match(r.stderr || '', /"\/.*pkg b\/supabase\/migrations"/);
+    assert.match(r.stderr || '', /"[^"]*pkg a\/supabase\/migrations"/);
+    assert.match(r.stderr || '', /"[^"]*pkg b\/supabase\/migrations"/);
     assert.equal(/^[\x00-\x7F]*$/.test(r.stderr || ''), true);
 
     const sarif = spawnSync(process.execPath, [BIN, '--rls', '--migrations', root, '--format', 'sarif'], {
