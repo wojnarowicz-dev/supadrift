@@ -1,0 +1,8 @@
+- id: supadrift
+  name: supadrift
+  description: Catch Supabase schema, migration, and RLS policy drift before deploy.
+  entry: supadrift
+  language: node
+  args: ['--rls']
+  files: \.sql$
+  pass_filenames: false

@@ -41,14 +41,15 @@ test('repository workflows use empty top-level permissions and persist-credentia
 
 test('README GitHub Action snippet is a one-line uses call with hardened defaults', () => {
   const text = read('README.md');
-  const yaml = /```yaml\n([\s\S]*?)```/.exec(text);
-  assert.ok(yaml, 'README.md must keep a YAML snippet');
-  const block = yaml[1];
+  const blocks = [...text.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1]);
+  assert.ok(blocks.length > 0, 'README.md must keep a YAML snippet');
+  const block = blocks.find((candidate) => /permissions:\s*\{\}/.test(candidate) && /runs-on:\s*ubuntu-24\.04/.test(candidate));
+  assert.ok(block, 'README.md must keep a hardened workflow snippet');
   assert.match(block, /permissions:\s*\{\}/);
   assert.match(block, /runs-on:\s*ubuntu-24\.04/);
   assert.match(block, /actions\/checkout@d23441a48e516b6c34aea4fa41551a30e30af803/);
   assert.match(block, /persist-credentials:\s*false/);
-  assert.match(block, /uses:\s*wojnarowicz-dev\/supadrift@main\s*$/m);
+  assert.match(block, /uses:\s*wojnarowicz-dev\/supadrift@v0\s*$/m);
   assert.doesNotMatch(block, /path:\s*supabase\/migrations/);
   assert.doesNotMatch(block, /fail-on-findings:\s*true/);
   assert.doesNotMatch(text, /README\.pl\.md|docs\/[^\s)]+\.pl\.md/);

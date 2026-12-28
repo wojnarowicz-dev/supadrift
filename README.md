@@ -2,7 +2,7 @@
 
 # supadrift
 
-**Compares the permissions your SQL migrations describe with the ones your Supabase database enforces.**
+**Catch Supabase schema, migration, and RLS policy drift before deploy.**
 
 [![CI](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml/badge.svg)](https://github.com/wojnarowicz-dev/supadrift/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/supadrift.svg)](https://www.npmjs.com/package/supadrift)
@@ -16,7 +16,30 @@
 
 </div>
 
-supadrift is a read-only CLI that compares who is allowed to do what in SQL migrations with the permissions a Supabase database actually enforces.
+supadrift is a read-only CLI that compares who is allowed to do what in SQL migrations with the permissions a Supabase database actually enforces. Run one command against the migrations, read the finding, and stop a missing RLS policy or a drifted grant before it reaches production.
+
+```bash
+npx supadrift --rls --migrations supabase/migrations
+```
+
+A real offline run against the clone example reports a table created without Row Level Security and exits `1`:
+
+```text
+supadrift — RLS & Security Policy Audit
+Migrations: examples/migrations (1 file(s))
+Checked: 2 table(s), 1 policy/policies, 0 function(s)
+
+[ERROR] [supadrift/rls-not-enabled] 001_init.sql:5
+  Table public.items is created without ALTER TABLE public.items ENABLE ROW LEVEL SECURITY.
+
+Summary: 1 finding(s) (1 error(s), 0 warning(s)).
+```
+
+```yaml
+steps:
+  - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+  - uses: wojnarowicz-dev/supadrift@v0
+```
 
 ## Requirements
 
@@ -36,17 +59,6 @@ npx supadrift --version                                             # print the 
 Use with Claude Code (v2.1.337+): `/plugin install wojnarowicz-dev/supadrift`
 
 From a clone, confirm the install with `npx supadrift --version` and `npx supadrift --rls --migrations examples/migrations`. The example files exit `1`. The `examples/migrations` directory ships with the clone; it is not included in the npm package.
-
-```text
-supadrift — RLS & Security Policy Audit
-Migrations: examples/migrations (1 file(s))
-Checked: 2 table(s), 1 policy/policies, 0 function(s)
-
-[ERROR] [supadrift/rls-not-enabled] 001_init.sql:5
-  Table public.items is created without ALTER TABLE public.items ENABLE ROW LEVEL SECURITY.
-
-Summary: 1 finding(s) (1 error(s), 0 warning(s)).
-```
 
 The CLI prints the resolved absolute path on the `Migrations:` line; the block above shows the directory as passed. Exit `1` means findings were reported.
 
@@ -124,7 +136,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: wojnarowicz-dev/supadrift@main
+      - uses: wojnarowicz-dev/supadrift@v0
 ```
 
 The action annotates the pull request diff by default. Live drift against a database, and optional SARIF upload to code scanning, are in [`examples/supadrift-workflow.yml`](examples/supadrift-workflow.yml). Details: [docs/reference.md — In CI](docs/reference.md#in-ci).
@@ -147,7 +159,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: wojnarowicz-dev/supadrift@main
+      - uses: wojnarowicz-dev/supadrift@v0
         with:
           upload-sarif: true
 ```

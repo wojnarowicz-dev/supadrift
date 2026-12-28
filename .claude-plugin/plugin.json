@@ -1,7 +1,7 @@
 {
   "name": "supadrift",
   "version": "0.3.0",
-  "description": "Read-only CLI that compares Supabase SQL migrations with live database permissions and audits RLS.",
+  "description": "Catch Supabase schema, migration, and RLS policy drift before deploy.",
   "author": {
     "name": "Aleksander Wojnarowicz"
   },

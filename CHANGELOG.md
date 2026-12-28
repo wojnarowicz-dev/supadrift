@@ -4,6 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+* Marketplace and Claude Code plugin listing metadata: `action.yml` uses the `database` / `orange` badge, `.pre-commit-hooks.yaml` exposes an offline `--rls` hook, `plugin.json` uses the one-line drift promise, and `README.md` opens with a real RLS finding, a zero-config command, and `uses: wojnarowicz-dev/supadrift@v0`.
 * Optional `supadrift init` writes a least-privilege `.github/workflows/supadrift.yml`. `--dry-run` prints the workflow and writes nothing; `--force` overwrites an existing file. The Claude Code command `/supadrift-init` previews the workflow and writes it only after confirmation. Init help and errors follow `--lang`, and the generated workflow keeps the on-disk migrations directory spelling, including a symlink or junction to that directory.
 * Claude Code can install this repository as a plugin with `/plugin install wojnarowicz-dev/supadrift`. The plugin ships `.claude-plugin/plugin.json` and the `/supadrift` command, which runs the local CLI against SQL migrations.
 * The Claude Code command and skill run the bundled `bin/supadrift.js` through `node "${CLAUDE_PLUGIN_ROOT}/bin/supadrift.js"` so the directory scanner can confirm which code runs.

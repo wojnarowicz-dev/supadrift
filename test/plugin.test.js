@@ -29,8 +29,7 @@ test('Claude Code plugin.json is valid JSON and matches package.json', () => {
 
   assert.equal(plugin.name, 'supadrift');
   assert.equal(plugin.version, pkg.version);
-  assert.equal(typeof plugin.description, 'string');
-  assert.ok(plugin.description.trim().length > 0, 'description must be non-empty');
+  assert.equal(plugin.description, 'Catch Supabase schema, migration, and RLS policy drift before deploy.');
   assert.equal(typeof plugin.author, 'object');
   assert.equal(plugin.author.name, 'Aleksander Wojnarowicz');
   assert.equal(plugin.license, 'MIT');
