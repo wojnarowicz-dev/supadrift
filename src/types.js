@@ -144,6 +144,8 @@
  *   touched: Touch[],
  *   ops: TableGrantOp[],
  *   columns?: string[],
+ *   inheritsFrom?: string[],
+ *   columnsUnknown?: boolean,
  *   owner?: string,
  *   partitioned?: boolean,
  *   acl?: Map<string, Set<string>>,

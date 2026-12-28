@@ -176,6 +176,8 @@ function buildExpected(migrationsDir, opts = {}) {
       damaged.map((u) => '  ' + u.file + '  [' + u.kind + '] ' + u.text).join('\n')));
   }
 
+  resolveInheritedColumns(tables);
+
   // Keep only the schemas we care about.
   for (const [k, f] of functions) if (!schemas.includes(f.schema)) functions.delete(k);
   for (const [k, t] of tables) if (!schemas.includes(t.schema)) tables.delete(k);
@@ -457,10 +459,12 @@ function onCreateTable(st, ctx, i) {
   const key = tableKey(schema, qn.name);
   ctx.stats.tables++;
   const columns = readCreateTableColumns(t, qn.next);
+  const inheritsFrom = readCreateTableParents(t, qn.next, schema);
   const existingTable = ctx.tables.get(key);
   if (existingTable) {
     existingTable.declared = true;
-    if (columns.length) existingTable.columns = columns;
+    existingTable.columns = mergeColumnNames(existingTable.columns, columns);
+    existingTable.inheritsFrom = mergeColumnNames(existingTable.inheritsFrom, inheritsFrom);
     return;
   }
   ctx.tables.set(key, {
@@ -477,7 +481,21 @@ function onCreateTable(st, ctx, i) {
     touched: [],
     ops: [],
     columns,
+    inheritsFrom,
   });
+}
+
+/**
+ * @param {string[] | undefined} current
+ * @param {string[] | undefined} added
+ * @returns {string[]}
+ */
+function mergeColumnNames(current, added) {
+  const out = (current || []).slice();
+  for (const name of added || []) {
+    if (!out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 const TABLE_CONSTRAINT_HEADS = new Set([
@@ -503,6 +521,93 @@ function readCreateTableColumns(tokens, start) {
 }
 
 /**
+ * Parent tables named by LIKE, INHERITS, or PARTITION OF.
+ *
+ * @param {Token[]} tokens
+ * @param {number} start
+ * @param {string} defaultSchema
+ * @returns {string[]}
+ */
+function readCreateTableParents(tokens, start, defaultSchema) {
+  /** @type {string[]} */
+  const parents = [];
+  const addParent = (/** @type {number} */ i) => {
+    const qn = readQualifiedName(tokens, i);
+    if (!qn) return;
+    const key = tableKey(qn.schema || defaultSchema, qn.name);
+    if (!parents.includes(key)) parents.push(key);
+  };
+
+  if (tokens[start] && tokens[start]?.t === 'word' && !tokens[start]?.q
+    && tokens[start]?.v === 'partition'
+    && tokens[start + 1] && tokens[start + 1]?.t === 'word' && !tokens[start + 1]?.q
+    && tokens[start + 1]?.v === 'of') {
+    addParent(start + 2);
+  }
+
+  let i = start;
+  while (tokens[i] && !(tokens[i]?.t === 'punct' && tokens[i]?.v === '(')) i++;
+  if (tokens[i]) {
+    const end = skipParens(tokens, i);
+    for (const grp of splitTopLevel(tokens.slice(i + 1, end - 1), ',')) {
+      const head = grp[0];
+      if (!head || head.t !== 'word' || head.q || head.v !== 'like') continue;
+      const qn = readQualifiedName(grp, 1);
+      if (!qn) continue;
+      const key = tableKey(qn.schema || defaultSchema, qn.name);
+      if (!parents.includes(key)) parents.push(key);
+    }
+    const inheritsAt = findWord(tokens, end, 'inherits');
+    if (inheritsAt !== -1 && tokens[inheritsAt + 1] && tokens[inheritsAt + 1]?.v === '(') {
+      const inheritsEnd = skipParens(tokens, inheritsAt + 1);
+      for (const grp of splitTopLevel(tokens.slice(inheritsAt + 2, inheritsEnd - 1), ',')) {
+        const qn = readQualifiedName(grp, 0);
+        if (!qn) continue;
+        const key = tableKey(qn.schema || defaultSchema, qn.name);
+        if (!parents.includes(key)) parents.push(key);
+      }
+    }
+  }
+  return parents;
+}
+
+/**
+ * Copy columns from LIKE / INHERITS / PARTITION OF parents. An unresolved
+ * parent marks the child as having unknown columns, so an always-true
+ * INSERT policy stays an error.
+ *
+ * @param {Map<string, TableRecord>} tables
+ * @returns {void}
+ */
+function resolveInheritedColumns(tables) {
+  let changed = true;
+  let guard = 0;
+  while (changed && guard < 32) {
+    changed = false;
+    guard++;
+    for (const tbl of tables.values()) {
+      for (const parentKey of tbl.inheritsFrom || []) {
+        const parent = tables.get(parentKey);
+        if (!parent) {
+          if (!tbl.columnsUnknown) {
+            tbl.columnsUnknown = true;
+            changed = true;
+          }
+          continue;
+        }
+        if (parent.columnsUnknown && !tbl.columnsUnknown) {
+          tbl.columnsUnknown = true;
+          changed = true;
+        }
+        const before = (tbl.columns || []).length;
+        tbl.columns = mergeColumnNames(tbl.columns, parent.columns);
+        if ((tbl.columns || []).length !== before) changed = true;
+      }
+    }
+  }
+}
+
+/**
  * @param {ApplyCtx} ctx
  * @param {string | null | undefined} schema
  * @param {string} name
@@ -517,6 +622,7 @@ function ensureTable(ctx, schema, name) {
       rls: false, force: false,
       declared: false, createdIn: null, createdLine: 0,
       lastPolicyFile: null, lastPolicyLine: 0, touched: [], ops: [], columns: [],
+      inheritsFrom: [],
     };
     ctx.tables.set(key, tb);
   }

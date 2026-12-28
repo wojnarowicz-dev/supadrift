@@ -147,6 +147,25 @@ test('bin/supadrift.mjs uses only node:* top-level imports and exits 2 when cli.
   }
 });
 
+test('uncaught crash redacts a password in the error message', () => {
+  const cliPath = path.join(__dirname, '..', 'src', 'cli.js');
+  const script = [
+    'require(' + JSON.stringify(cliPath) + ');',
+    'throw new Error("connect postgresql://u:SecretPass99@h/db failed");',
+  ].join('\n');
+  const r = spawnSync(process.execPath, ['-e', script], {
+    encoding: 'utf8',
+    timeout: 15000,
+    env: Object.assign({}, process.env, {
+      DEBUG: undefined,
+      SUPADRIFT_DEBUG: undefined,
+    }),
+  });
+  assert.equal(r.status, 2, 'stderr: ' + r.stderr);
+  assert.doesNotMatch(r.stderr || '', /SecretPass99/);
+  assert.match(r.stderr || '', /USUNIETE/);
+});
+
 test('a tagged CLI error still exits 2 and is not reported as a finding', () => {
   const r = run(['--no-such-flag']);
   assert.equal(r.status, 2);

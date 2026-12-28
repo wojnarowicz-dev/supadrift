@@ -53,13 +53,30 @@ function crashStack(err) {
  * @param {unknown} err
  */
 function emitInternalCrash(kind, err) {
-  const text = firstLine(crashMessage(err));
+  const text = redactCrashText(firstLine(crashMessage(err)));
   process.stderr.write('\nsupadrift: ' + (kind ? kind + ': ' : '') + text + '\n');
   if (debugEnabled()) {
-    const stack = crashStack(err);
+    const stack = redactCrashText(crashStack(err));
     if (stack) process.stderr.write(stack + '\n');
   }
   process.exit(2);
+}
+
+/**
+ * Redact credentials from a crash line. The secrets module may not be
+ * loaded yet when the handler is registered, so a failed require falls
+ * back to stripping a password from a URL shape.
+ *
+ * @param {unknown} text
+ * @returns {string}
+ */
+function redactCrashText(text) {
+  const raw = String(text == null ? '' : text);
+  try {
+    return require('./secrets').redact(raw);
+  } catch {
+    return raw.replace(/([a-z+]+:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, '$1$2:[USUNIETE]@');
+  }
 }
 
 process.on('uncaughtException', (e) => emitInternalCrash('unhandled error', e));
@@ -288,15 +305,17 @@ function loadConfig(o, lang) {
 /**
  * @param {string | null} given
  * @param {string} lang
+ * @param {{ discoverNested?: boolean }} [opts]
  * @returns {string}
  */
-function resolveMigrationsDir(given, lang) {
+function resolveMigrationsDir(given, lang, opts = {}) {
   const candidates = given
     ? [given]
     : [path.join(process.cwd(), 'supabase', 'migrations'), path.join(process.cwd(), 'migrations')];
   for (const c of candidates) {
     if (fs.existsSync(c) && fs.statSync(c).isDirectory()) {
       const resolved = path.resolve(c);
+      if (!opts.discoverNested) return resolved;
       try {
         const found = resolveSqlMigrationsDir(resolved, t(lang, 'migrationsEmpty', resolved));
         if (found.discovered) {
@@ -406,7 +425,7 @@ async function main() {
   }
 
   if (o.rls) {
-    o.migrationsDir = resolveMigrationsDir(o.migrationsDir, lang);
+    o.migrationsDir = resolveMigrationsDir(o.migrationsDir, lang, { discoverNested: true });
     o.configFile = loadConfig(o, lang);
     const audit = auditRlsMigrations(o.migrationsDir, {
       schemas: o.schemas,

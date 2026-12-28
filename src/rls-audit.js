@@ -68,7 +68,7 @@ const RLS_RULE_MAP = new Map(ENRICHED_RLS_RULES.map((r) => [r.id, r]));
 const WRITE_COMMANDS = new Set(['insert', 'update', 'delete', 'all']);
 const EXPOSURE_COMMANDS = new Set(['select', 'update', 'delete', 'all']);
 const EXPOSED_ROLES = new Set(['public', 'anon', 'authenticated']);
-const INSERT_EXPOSURE_ROLES = new Set(['public', 'anon']);
+const INSERT_EXPOSURE_ROLES = new Set(['public', 'anon', 'authenticated']);
 const SERVICE_ROLE_LOCK_ROLES = ['public', 'anon', 'authenticated'];
 const TENANT_COLUMNS = new Set([
   'user_id', 'owner_id', 'account_id', 'tenant_id', 'organization_id',
@@ -169,21 +169,19 @@ function isServiceRoleOnlyTable(tbl) {
   if (!tbl.rls) return false;
   const ops = tbl.ops || [];
   /** @type {Map<string, boolean>} */
-  const truncateRevoked = new Map();
-  for (const role of SERVICE_ROLE_LOCK_ROLES) truncateRevoked.set(role, false);
+  const sawTruncateRevoke = new Map();
+  for (const role of SERVICE_ROLE_LOCK_ROLES) sawTruncateRevoke.set(role, false);
 
   for (const op of ops) {
     const coversTruncate = op.op === 'revoke' && (op.all || (op.privs || []).includes('truncate'));
-    const grantsAccess = op.op === 'grant';
+    if (!coversTruncate) continue;
     for (const role of op.roles || []) {
       const name = String(role).toLowerCase();
-      if (!truncateRevoked.has(name)) continue;
-      if (coversTruncate) truncateRevoked.set(name, true);
-      if (grantsAccess) truncateRevoked.set(name, false);
+      if (sawTruncateRevoke.has(name)) sawTruncateRevoke.set(name, true);
     }
   }
   for (const role of SERVICE_ROLE_LOCK_ROLES) {
-    if (!truncateRevoked.get(role)) return false;
+    if (!sawTruncateRevoke.get(role)) return false;
   }
 
   const replayed = replay(ops, new Map(), 150000);
@@ -202,6 +200,7 @@ function isServiceRoleOnlyTable(tbl) {
 
 /** @param {TableRecord | undefined} tbl @returns {boolean} */
 function tableHasTenantColumn(tbl) {
+  if (tbl && tbl.columnsUnknown) return true;
   const columns = (tbl && tbl.columns) || [];
   return columns.some((name) => TENANT_COLUMNS.has(String(name).toLowerCase()));
 }
@@ -217,8 +216,8 @@ function selectAlwaysTrue(pol) {
 }
 
 /**
- * True when the table has a permissive SELECT/UPDATE/DELETE/ALL policy for an
- * exposed role whose predicate is always true.
+ * True when the table has a permissive SELECT/UPDATE/DELETE/ALL policy for
+ * public, anon, or authenticated whose predicate is always true.
  *
  * @param {PolicyRecord[]} tablePolicies
  * @returns {boolean}

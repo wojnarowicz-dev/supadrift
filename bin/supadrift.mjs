@@ -12,11 +12,26 @@ function crashMessage(err) {
   return line || 'internal error';
 }
 
-/** @param {unknown} err @returns {void} */
-function emitCrash(err) {
-  process.stderr.write('supadrift: ' + crashMessage(err) + '\n');
+/** @param {unknown} text @returns {Promise<string>} */
+async function redactCrashText(text) {
+  const raw = String(text == null ? '' : text);
+  try {
+    const secrets = await import('../src/secrets.js');
+    const redact = typeof secrets.redact === 'function'
+      ? secrets.redact
+      : (secrets.default && typeof secrets.default.redact === 'function' ? secrets.default.redact : null);
+    if (redact) return redact(raw);
+  } catch {
+    // secrets.js may be missing when the CLI itself failed to load.
+  }
+  return raw.replace(/([a-z+]+:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, '$1$2:[hidden]@');
+}
+
+/** @param {unknown} err @returns {Promise<void>} */
+async function emitCrash(err) {
+  process.stderr.write('supadrift: ' + await redactCrashText(crashMessage(err)) + '\n');
   if (debugEnabled() && err instanceof Error && typeof err.stack === 'string') {
-    process.stderr.write(err.stack + '\n');
+    process.stderr.write(await redactCrashText(err.stack) + '\n');
   }
   process.exitCode = 2;
 }
@@ -25,5 +40,5 @@ try {
   const cli = await import('../src/cli.mjs');
   await cli.runCli();
 } catch (err) {
-  emitCrash(err);
+  await emitCrash(err);
 }

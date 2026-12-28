@@ -92,3 +92,26 @@ test('CLI --json --rls on multiple nested trees exits 2 with empty stdout', () =
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('drift mode does not auto-discover a nested migrations tree', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-drift-root-'));
+  const nested = path.join(root, 'apps', 'web', 'supabase', 'migrations');
+  fs.mkdirSync(nested, { recursive: true });
+  fs.writeFileSync(path.join(nested, '001.sql'), 'CREATE TABLE public.ok (id int);\n', 'utf8');
+  try {
+    const r = spawnSync(process.execPath, [BIN, '--migrations', root], {
+      encoding: 'utf8',
+      timeout: 30000,
+      env: Object.assign({}, process.env, {
+        SUPADRIFT_DB_URL: undefined,
+        LANG: 'C',
+        LC_ALL: 'C',
+      }),
+    });
+    assert.deepStrictEqual({ status: r.status }, { status: 2 });
+    assert.match(r.stderr || '', /no \.sql file/i);
+    assert.doesNotMatch(r.stderr || '', /using migrations directory/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

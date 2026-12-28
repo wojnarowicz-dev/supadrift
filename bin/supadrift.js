@@ -16,11 +16,21 @@ function crashMessage(err) {
   return line || 'internal error';
 }
 
+/** @param {unknown} text @returns {string} */
+function redactCrashText(text) {
+  const raw = String(text == null ? '' : text);
+  try {
+    return require('../src/secrets').redact(raw);
+  } catch {
+    return raw.replace(/([a-z+]+:\/\/)([^:@\s/]+):([^@\s/]+)@/gi, '$1$2:[hidden]@');
+  }
+}
+
 /** @param {unknown} err @returns {void} */
 function emitCrash(err) {
-  process.stderr.write('supadrift: ' + crashMessage(err) + '\n');
+  process.stderr.write('supadrift: ' + redactCrashText(crashMessage(err)) + '\n');
   if (debugEnabled() && err instanceof Error && typeof err.stack === 'string') {
-    process.stderr.write(err.stack + '\n');
+    process.stderr.write(redactCrashText(err.stack) + '\n');
   }
   process.exitCode = 2;
 }
