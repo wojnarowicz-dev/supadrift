@@ -20,6 +20,7 @@
 const fs = require('fs');
 const path = require('path');
 const { t, detectLang } = require('./lang');
+const { taggedError } = require('./errors');
 
 const ENV_KEYS = ['SUPADRIFT_DB_URL', 'SUPABASE_DB_URL', 'DATABASE_URL'];
 
@@ -31,23 +32,28 @@ const CREDENTIAL_SHAPES = [
   { re: /^eyJ[A-Za-z0-9_-]{10,}\./, what: 'credJwt' },
 ];
 
-/** Stops the program if any argument looks like a credential. */
+/**
+ * @param {string[]} argv
+ * @param {string} [lang]
+ */
 function refuseCredentialsInArgv(argv, lang) {
   const language = lang || detectLang(argv, process.env);
   for (const raw of argv) {
     const arg = raw.includes('=') ? raw.slice(raw.indexOf('=') + 1) : raw;
     for (const s of CREDENTIAL_SHAPES) {
       if (s.re.test(arg) || s.re.test(raw)) {
-        const err = new Error(t(language, 'credentialInArgv', t(language, s.what)));
-        err.supadriftExit = 2;
-        throw err;
+        throw taggedError(t(language, 'credentialInArgv', t(language, s.what)), 2);
       }
     }
   }
 }
 
-/** Minimal .env reader. Does not log values. */
+/**
+ * @param {string} file
+ * @returns {Map<string, string>}
+ */
 function loadDotenv(file) {
+  /** @type {Map<string, string>} */
   const out = new Map();
   let text;
   try {
@@ -60,20 +66,20 @@ function loadDotenv(file) {
     if (!s || s.startsWith('#')) continue;
     const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(s);
     if (!m) continue;
-    let v = m[2].trim();
+    let v = (m[2] || '').trim();
     if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
       v = v.slice(1, -1);
     } else {
       const h = v.indexOf(' #');
       if (h !== -1) v = v.slice(0, h).trim();
     }
-    out.set(m[1], v);
+    if (m[1]) out.set(m[1], v);
   }
   return out;
 }
 
 /**
- * Finds the connection address. Order: process environment, then .env.
+ * @param {{ cwd?: string, envFile?: string }} [opts]
  * @returns {{url:string, source:string}|null}
  */
 function findConnectionString(opts = {}) {
@@ -85,7 +91,8 @@ function findConnectionString(opts = {}) {
   }
   const dot = loadDotenv(envFile);
   for (const k of ENV_KEYS) {
-    if (dot.has(k)) return { url: dot.get(k), source: path.basename(envFile) + ' -> ' + k };
+    const url = dot.get(k);
+    if (url) return { url, source: path.basename(envFile) + ' -> ' + k };
   }
   return null;
 }
@@ -110,14 +117,20 @@ const SETTING_KEYS = [
  * the file.
  * @returns {string[]} names of the keys that were copied
  */
+/**
+ * @param {{ cwd?: string, envFile?: string }} [opts]
+ * @returns {string[]}
+ */
 function applyDotenvSettings(opts = {}) {
   const cwd = opts.cwd || process.cwd();
   const envFile = opts.envFile || path.join(cwd, '.env');
   const dot = loadDotenv(envFile);
+  /** @type {string[]} */
   const applied = [];
   for (const k of SETTING_KEYS) {
-    if (process.env[k] === undefined && dot.has(k)) {
-      process.env[k] = dot.get(k);
+    const value = dot.get(k);
+    if (process.env[k] === undefined && value !== undefined) {
+      process.env[k] = value;
       applied.push(k);
     }
   }
@@ -128,18 +141,23 @@ function applyDotenvSettings(opts = {}) {
 
 const secrets = new Set();
 
-/** Registers a value that must never appear in the output. */
+/**
+ * @param {unknown} value
+ */
 function registerSecret(value) {
   if (typeof value !== 'string') return;
   const v = value.trim();
   if (v.length >= 6) secrets.add(v);
   // separately the password from the address, because libraries can print it on its own
   const m = /^[a-z+]+:\/\/([^:@/]+):([^@/]+)@/i.exec(v);
-  if (m && m[2].length >= 4) secrets.add(decodeURIComponent(m[2]));
-  if (m && m[2].length >= 4) secrets.add(m[2]);
+  if (m && m[2] && m[2].length >= 4) secrets.add(decodeURIComponent(m[2]));
+  if (m && m[2] && m[2].length >= 4) secrets.add(m[2]);
 }
 
-/** Removes from the text everything that might be a credential. */
+/**
+ * @param {unknown} text
+ * @returns {string}
+ */
 function redact(text) {
   let s = String(text === undefined || text === null ? '' : text);
   for (const sec of secrets) {
@@ -161,13 +179,16 @@ function redact(text) {
  * in the pooler username (`role.<ref>`). Used with --hide-target, when the
  * report will go to a log that a stranger will read.
  */
+/**
+ * @param {string} url
+ */
 function registerTarget(url) {
   try {
     const u = new URL(url);
     if (u.hostname) {
       secrets.add(u.hostname);
       const m = /^db\.([a-z0-9]{16,})\.supabase\.co$/i.exec(u.hostname);
-      if (m) secrets.add(m[1]);
+      if (m && m[1]) secrets.add(m[1]);
     }
     if (u.username) {
       const dot = u.username.indexOf('.');
@@ -177,11 +198,19 @@ function registerTarget(url) {
 }
 
 /** A short, irreversible fingerprint of the target — lets two runs be told apart. */
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function fingerprint(value) {
   return require('crypto').createHash('sha256').update(String(value)).digest('hex').slice(0, 8);
 }
 
 /** The connection address in a form suitable for printing. */
+/**
+ * @param {string} url
+ * @returns {string}
+ */
 function describeTarget(url) {
   try {
     const u = new URL(url);

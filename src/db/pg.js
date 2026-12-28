@@ -19,6 +19,7 @@
 const { assertReadOnly } = require('./readonly');
 const { registerSecret, describeTarget, redact } = require('../secrets');
 const { t } = require('../lang');
+const { errorMessage, errorCode, taggedError } = require('../errors');
 
 // TLS.
 //
@@ -35,6 +36,10 @@ const { t } = require('../lang');
 // SUPADRIFT_SSL_NO_VERIFY=1 remains as an emergency hatch, but it is a last
 // resort: it disables server authentication, so the connection no longer
 // defends against impersonation of the database.
+/**
+ * @param {string} url
+ * @param {string} [lang]
+ */
 function sslFor(url, lang) {
   const language = lang === 'pl' ? 'pl' : 'en';
   if (/[?&]sslmode=disable\b/i.test(url)) return false;
@@ -45,16 +50,10 @@ function sslFor(url, lang) {
     try {
       ca = require('fs').readFileSync(caPath, 'utf8');
     } catch (e) {
-      const err = new Error(t(language, 'sslCaUnreadable', caPath, e.code || e.message));
-      err.supadriftExit = 2;
-      err.supadriftFatal = true;
-      throw err;
+      throw taggedError(t(language, 'sslCaUnreadable', caPath, errorCode(e) || errorMessage(e)), 2, true);
     }
     if (!/-----BEGIN CERTIFICATE-----/.test(ca)) {
-      const err = new Error(t(language, 'sslCaNotPem', caPath));
-      err.supadriftExit = 2;
-      err.supadriftFatal = true;
-      throw err;
+      throw taggedError(t(language, 'sslCaNotPem', caPath), 2, true);
     }
     return { rejectUnauthorized: true, ca };
   }
@@ -67,6 +66,11 @@ function sslFor(url, lang) {
   return { rejectUnauthorized: true };
 }
 
+/**
+ * @param {string} url
+ * @param {{ lang?: string }} [opts]
+ * @returns {Promise<import('../types').Driver>}
+ */
 async function open(url, opts = {}) {
   const lang = opts.lang === 'pl' ? 'pl' : 'en';
   registerSecret(url);
@@ -75,9 +79,7 @@ async function open(url, opts = {}) {
   try {
     ({ Client } = require('pg'));
   } catch {
-    const e = new Error(t(lang, 'pgMissing'));
-    e.supadriftExit = 2;
-    throw e;
+    throw taggedError(t(lang, 'pgMissing'), 2);
   }
 
   const client = new Client({
@@ -105,6 +107,7 @@ async function open(url, opts = {}) {
   return {
     describe: (lang === 'pl' ? 'polaczenie bezposrednie -> ' : 'direct connection -> ')
       + describeTarget(url),
+    /** @param {string} sql */
     async query(sql) {
       assertReadOnly(sql, lang);
       await client.query('begin read only');

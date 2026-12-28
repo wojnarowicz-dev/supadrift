@@ -1,0 +1,10 @@
+{
+  "name": "supadrift-typecheck",
+  "private": true,
+  "description": "Dev-only TypeScript toolchain for JSDoc typechecking. Not published.",
+  "dependencies": {
+    "@types/node": "18.19.130",
+    "@types/pg": "8.23.1",
+    "typescript": "5.9.3"
+  }
+}

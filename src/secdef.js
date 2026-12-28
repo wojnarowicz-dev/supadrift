@@ -36,6 +36,8 @@
 
 const { withSetAside } = require('./summary');
 
+/** @typedef {import('./types').FunctionRecord} FunctionRecord */
+
 const HYGIENE = {
   BRAK: 'brak-search-path',
   BEZ_PG_TEMP: 'bez-pg_temp',
@@ -43,10 +45,18 @@ const HYGIENE = {
 };
 
 /** SET search_path = '' - the function resolves no unqualified name outside pg_catalog. */
+/**
+ * @param {string[] | null | undefined} searchPath
+ * @returns {boolean}
+ */
 function isEmptyPath(searchPath) {
   return !!searchPath && searchPath.length === 1 && searchPath[0] === '';
 }
 
+/**
+ * @param {string[] | null | undefined} searchPath
+ * @returns {string | null}
+ */
 function classify(searchPath) {
   if (!searchPath || searchPath.length === 0) return HYGIENE.BRAK;
   if (isEmptyPath(searchPath)) return null;
@@ -56,6 +66,10 @@ function classify(searchPath) {
   return null;
 }
 
+/**
+ * @param {string[] | null | undefined} searchPath
+ * @returns {string}
+ */
 function fmt(searchPath) {
   if (!searchPath || !searchPath.length) return '(nie ustawiony)';
   if (isEmptyPath(searchPath)) return "''";
@@ -67,6 +81,10 @@ function fmt(searchPath) {
  * majority: a function that already has `search_path = pg_catalog` must not
  * be "fixed" to `public, pg_temp` — that would substitute a different schema
  * under its names. The majority is used only where there is nothing to fill in.
+ */
+/**
+ * @param {string[] | null | undefined} searchPath
+ * @param {{ values: string[], why: string } | null} majority
  */
 function suggestFor(searchPath, majority) {
   // An empty path is already the strictest pin. Appending pg_temp would emit
@@ -88,7 +106,12 @@ function suggestFor(searchPath, majority) {
 }
 
 /** The most common valid search_path among the remaining SECURITY DEFINER functions. */
+/**
+ * @param {Map<string, FunctionRecord>} functions
+ * @param {string} skipKey
+ */
 function majorityPattern(functions, skipKey) {
+  /** @type {Map<string, number>} */
   const counts = new Map();
   for (const f of functions.values()) {
     if (f.key === skipKey) continue;
@@ -96,7 +119,7 @@ function majorityPattern(functions, skipKey) {
     if (classify(f.searchPath) !== null) continue;
     // Pasting an empty path into another function breaks its unqualified names.
     if (isEmptyPath(f.searchPath)) continue;
-    const k = f.searchPath.join(', ');
+    const k = (f.searchPath || []).join(', ');
     counts.set(k, (counts.get(k) || 0) + 1);
   }
   let best = null;
@@ -109,6 +132,13 @@ function majorityPattern(functions, skipKey) {
   };
 }
 
+/**
+ * @param {number} n
+ * @param {string} one
+ * @param {string} few
+ * @param {string} many
+ * @returns {string}
+ */
 function plural(n, one, few, many) {
   if (n === 1) return one;
   const t = n % 10;
@@ -118,20 +148,23 @@ function plural(n, one, few, many) {
 }
 
 /**
- * @param {Map} expected image from the migrations
- * @param {Map} actual   image from the database
- * @param {{allow?:string[]}} opts
+ * @param {Map<string, FunctionRecord>} expected
+ * @param {Map<string, FunctionRecord>} actual
+ * @param {{ allow?: string[] }} [opts]
  */
 function checkSecurityDefiner(expected, actual, opts = {}) {
   const allow = new Set((opts.allow || []).map((s) => s.toLowerCase()));
+  /** @type {import('./types').CompareItem[]} */
   const findings = [];
   // WHAT THE EXCEPTION LIST SET ASIDE — see withSetAside in src/summary.js.
+  /** @type {import('./types').CompareItem[]} */
   const setAside = [];
 
   for (const key of [...new Set([...expected.keys(), ...actual.keys()])].sort()) {
     const e = expected.get(key);
     const a = actual.get(key);
     const ref = a || e;
+    if (!ref) continue;
 
     const secdefInMigrations = !!e && e.securityDefiner === true;
     const secdefInDb = !!a && a.securityDefiner === true;
@@ -167,6 +200,7 @@ function checkSecurityDefiner(expected, actual, opts = {}) {
   }
 
   // A missing setting is worse than an incomplete one, so it goes first.
+  /** @param {import('./types').CompareItem} f */
   const rank = (f) => (f.kind === HYGIENE.BRAK ? 0 : f.kind === HYGIENE.BEZ_PG_TEMP ? 1 : 2);
   findings.sort((x, y) => rank(x) - rank(y) || (x.key < y.key ? -1 : 1));
   return withSetAside(findings, setAside);

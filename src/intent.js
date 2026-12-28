@@ -37,10 +37,20 @@
 const { OWNER } = require('./expected');
 const { withSetAside } = require('./summary');
 
+/** @typedef {import('./types').FunctionRecord} FunctionRecord */
+/** @typedef {import('./types').TableRecord} TableRecord */
+/** @typedef {import('./types').PolicyRecord} PolicyRecord */
+/** @typedef {import('./types').AclPriv} AclPriv */
+
 const TRIGGER_RETURNS = new Set(['trigger', 'event_trigger', 'pg_catalog.trigger']);
 
+/**
+ * @param {Map<string, AclPriv> | null | undefined} acl
+ * @returns {string[]}
+ */
 function nonOwnerRoles(acl) {
   if (!acl) return [];
+  /** @type {string[]} */
   const out = [];
   for (const [r, p] of acl) {
     if (r === OWNER) continue;
@@ -50,6 +60,10 @@ function nonOwnerRoles(acl) {
   return out.sort();
 }
 
+/**
+ * @param {...(FunctionRecord | undefined)} fns
+ * @returns {boolean}
+ */
 function isTriggerFn(...fns) {
   for (const f of fns) {
     if (f && f.returns && TRIGGER_RETURNS.has(String(f.returns).toLowerCase())) return true;
@@ -63,13 +77,20 @@ function isTriggerFn(...fns) {
  * overloads, because for "does anyone call it at all" that is enough, and
  * a miss in that direction costs at most a milder finding instead of a sharp one.
  */
+/**
+ * @param {Map<string, FunctionRecord>} functions
+ * @returns {Map<string, FunctionRecord[]>}
+ */
 function buildCallers(functions) {
+  /** @type {Map<string, FunctionRecord[]>} */
   const byName = new Map();
   for (const f of functions.values()) {
-    if (!byName.has(f.name)) byName.set(f.name, []);
-    byName.get(f.name).push(f);
+    const named = byName.get(f.name);
+    if (named) named.push(f);
+    else byName.set(f.name, [f]);
   }
 
+  /** @type {Map<string, FunctionRecord[]>} */
   const callers = new Map(); // name -> [{text, securityDefiner, owner}]
   for (const caller of functions.values()) {
     if (!caller.body) continue;
@@ -83,13 +104,18 @@ function buildCallers(functions) {
         'i'
       );
       if (!re.test(caller.body)) continue;
-      if (!callers.has(name)) callers.set(name, []);
-      callers.get(name).push(caller);
+      const list = callers.get(name);
+      if (list) list.push(caller);
+      else callers.set(name, [caller]);
     }
   }
   return callers;
 }
 
+/**
+ * @param {unknown} s
+ * @returns {string}
+ */
 function escapeRe(s) {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, (c) => '\\' + c);
 }
@@ -101,8 +127,16 @@ function escapeRe(s) {
  * recognized by hand — "the sibling from the same family has the full set;
  * this one is missing the other half of the pair".
  */
+/**
+ * @param {FunctionRecord} fn
+ * @param {Map<string, FunctionRecord>} functions
+ */
 function suggestRole(fn, functions) {
+  /**
+   * @param {(other: FunctionRecord) => boolean} pred
+   */
   const tally = (pred) => {
+    /** @type {Map<string, number>} */
     const counts = new Map();
     for (const other of functions.values()) {
       if (other.key === fn.key) continue;
@@ -127,19 +161,21 @@ function suggestRole(fn, functions) {
 }
 
 /**
- * @param {Map} expected image from the migrations
- * @param {Map} actual   image from the database
- * @param {{allow?:string[]}} opts
+ * @param {Map<string, FunctionRecord>} expected
+ * @param {Map<string, FunctionRecord>} actual
+ * @param {{ allow?: string[] }} [opts]
  */
 function checkOwnerOnly(expected, actual, opts = {}) {
   const allow = new Set((opts.allow || []).map((s) => s.toLowerCase()));
   // WHAT THE EXCEPTION LIST SET ASIDE. Without this, a removed item stopped
   // existing and the `explained` field had nothing to count it from — see
   // withSetAside in src/summary.js.
+  /** @type {import('./types').CompareItem[]} */
   const setAside = [];
   const callersInMigrations = buildCallers(expected);
   const callersInDb = buildCallers(actual);
 
+  /** @type {import('./types').CompareItem[]} */
   const findings = [];
   const keys = new Set([...expected.keys(), ...actual.keys()]);
 
@@ -147,6 +183,7 @@ function checkOwnerOnly(expected, actual, opts = {}) {
     const e = expected.get(key);
     const a = actual.get(key);
     const ref = a || e;
+    if (!ref) continue;
 
     const deadInMigrations = !!e && nonOwnerRoles(e.acl).length === 0;
     const deadInDb = !!a && nonOwnerRoles(a.acl).length === 0;
@@ -183,19 +220,30 @@ function checkOwnerOnly(expected, actual, opts = {}) {
   }
 
   // Worst case first: dead on both sides and nobody calls it from SQL.
+  /** @param {import('./types').CompareItem} f */
   const rank = (f) => (f.excusedByDefinerCaller ? 2 : 0) + (f.where === 'w obu' ? 0 : 1);
   findings.sort((x, y) => rank(x) - rank(y) || (x.key < y.key ? -1 : 1));
   return withSetAside(findings, setAside);
 }
 
+/**
+ * @param {Set<string>} allow
+ * @param {FunctionRecord} fn
+ * @returns {boolean}
+ */
 function allowed(allow, fn) {
   return allow.has(fn.key.toLowerCase())
     || allow.has((fn.schema + '.' + fn.name).toLowerCase())
     || allow.has(fn.name.toLowerCase());
 }
 
+/**
+ * @param {FunctionRecord[]} list
+ * @returns {FunctionRecord[]}
+ */
 function dedupe(list) {
   const seen = new Set();
+  /** @type {FunctionRecord[]} */
   const out = [];
   for (const x of list) {
     if (seen.has(x.key)) continue;
@@ -227,11 +275,23 @@ function dedupe(list) {
 // up, and every new table in this state reports itself. Silence then means
 // "checked and intended", not "I cannot check".
 
+/**
+ * @param {Map<string, TableRecord>} expectedTables
+ * @param {Map<string, TableRecord>} actualTables
+ * @param {Map<string, PolicyRecord>} expectedPolicies
+ * @param {Map<string, PolicyRecord>} actualPolicies
+ * @param {{ allow?: string[] }} [opts]
+ */
 function checkRlsWithoutPolicy(expectedTables, actualTables, expectedPolicies, actualPolicies, opts = {}) {
   const allow = new Set((opts.allow || []).map((s) => s.toLowerCase()));
+  /** @type {import('./types').CompareItem[]} */
   const setAside = [];                                 // same as above
 
+  /**
+   * @param {Map<string, PolicyRecord>} policies
+   */
   const countBy = (policies) => {
+    /** @type {Map<string, number>} */
     const n = new Map();
     for (const p of policies.values()) {
       const k = p.schema + '.' + p.table;
@@ -242,16 +302,20 @@ function checkRlsWithoutPolicy(expectedTables, actualTables, expectedPolicies, a
   const inMig = countBy(expectedPolicies);
   const inDb = countBy(actualPolicies);
 
+  /** @type {import('./types').CompareItem[]} */
   const findings = [];
   for (const key of [...new Set([...expectedTables.keys(), ...actualTables.keys()])].sort()) {
     const e = expectedTables.get(key);
     const a = actualTables.get(key);
 
-    const bareInMigrations = !!e && e.rls === true && !(inMig.get(key) > 0);
-    const bareInDb = !!a && a.rls === true && !(inDb.get(key) > 0);
+    const migCount = inMig.get(key) || 0;
+    const dbCount = inDb.get(key) || 0;
+    const bareInMigrations = !!e && e.rls === true && !(migCount > 0);
+    const bareInDb = !!a && a.rls === true && !(dbCount > 0);
     if (!bareInMigrations && !bareInDb) continue;
 
-    const short = key.includes('.') ? key.slice(key.indexOf('.') + 1) : key;
+    const dot = key.indexOf('.');
+    const short = dot === -1 ? key : key.slice(dot + 1);
     if (allow.has(key.toLowerCase()) || allow.has(short.toLowerCase())) {
       setAside.push({ key, text: key, why: '--allow-no-policy' });
       continue;

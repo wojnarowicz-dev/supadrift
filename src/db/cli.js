@@ -19,6 +19,7 @@ const path = require('path');
 const { assertReadOnly } = require('./readonly');
 const { redact, ENV_KEYS } = require('../secrets');
 const { t } = require('../lang');
+const { errorMessage, taggedError } = require('../errors');
 
 // The subprocess does NOT NEED the database address — it runs with the CLI's
 // own token. An inherited environment would hand the password to a foreign
@@ -34,6 +35,10 @@ const CANDIDATES = process.env.SUPADRIFT_SUPABASE_BIN
   ? [process.env.SUPADRIFT_SUPABASE_BIN]
   : ['supabase', 'supabase.cmd', 'supabase.exe'];
 
+/**
+ * @param {string[]} args
+ * @param {string} cwd
+ */
 function run(args, cwd) {
   let last = null;
   for (const bin of CANDIDATES) {
@@ -50,27 +55,30 @@ function run(args, cwd) {
       windowsHide: true,
       shell: viaShell,
     });
-    if (r.error && r.error.code === 'ENOENT') { last = r; continue; }
+    if (r.error && /** @type {NodeJS.ErrnoException} */ (r.error).code === 'ENOENT') { last = r; continue; }
     return r;
   }
   return last || { error: new Error('could not find the supabase program') };
 }
 
+/**
+ * @param {{ workdir?: string, lang?: string }} [opts]
+ * @returns {Promise<import('../types').Driver>}
+ */
 async function open(opts = {}) {
   const workdir = opts.workdir || process.cwd();
   const lang = opts.lang === 'pl' ? 'pl' : 'en';
 
   const probe = run(['--version'], workdir);
   if (probe.error) {
-    const e = new Error(t(lang, 'supabaseMissing'));
-    e.supadriftExit = 2;
-    throw e;
+    throw taggedError(t(lang, 'supabaseMissing'), 2);
   }
 
   return {
     describe: (lang === 'pl'
       ? 'Supabase CLI (--linked), katalog projektu: '
       : 'Supabase CLI (--linked), project directory: ') + workdir,
+    /** @param {string} sql */
     async query(sql) {
       assertReadOnly(sql, lang);
       const tmp = path.join(
@@ -80,12 +88,15 @@ async function open(opts = {}) {
       fs.writeFileSync(tmp, sql, 'utf8');
       try {
         const r = run(['db', 'query', '--linked', '--output', 'json', '-f', tmp], workdir);
-        if (r.error) throw new Error(redact(String(r.error.message)));
-        if (r.status !== 0) {
-          throw new Error(t(lang, 'supabaseQueryFailed', r.status,
-            redact(String(r.stderr || r.stdout || '').trim())));
+        if ('error' in r && r.error) throw new Error(redact(String(r.error.message)));
+        if (!('status' in r) || r.status !== 0) {
+          const status = 'status' in r ? r.status : null;
+          const stderr = 'stderr' in r ? r.stderr : '';
+          const stdout = 'stdout' in r ? r.stdout : '';
+          throw new Error(t(lang, 'supabaseQueryFailed', status,
+            redact(String(stderr || stdout || '').trim())));
         }
-        return parseRows(String(r.stdout || ''), lang);
+        return parseRows(String(('stdout' in r && r.stdout) || ''), lang);
       } finally {
         try { fs.rmSync(path.dirname(tmp), { recursive: true, force: true }); } catch { /* ignore */ }
       }
@@ -94,6 +105,11 @@ async function open(opts = {}) {
   };
 }
 
+/**
+ * @param {string} stdout
+ * @param {string} lang
+ * @returns {Record<string, unknown>[]}
+ */
 function parseRows(stdout, lang) {
   const language = lang === 'pl' ? 'pl' : 'en';
   // The earlier of '{' and '['. The CLI today returns an object
@@ -107,18 +123,25 @@ function parseRows(stdout, lang) {
     : bracket === -1 ? brace
       : Math.min(brace, bracket);
   if (start === -1) throw new Error(t(language, 'supabaseNoJson'));
+  /** @type {unknown} */
   let payload;
   try {
     payload = JSON.parse(stdout.slice(start));
   } catch (e) {
-    throw new Error(t(language, 'supabaseBadJson', e.message));
+    throw new Error(t(language, 'supabaseBadJson', errorMessage(e)));
   }
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload.rows)) return payload.rows;
+  if (Array.isArray(payload)) return /** @type {Record<string, unknown>[]} */ (payload);
+  if (payload && typeof payload === 'object' && Array.isArray(/** @type {{ rows?: unknown }} */ (payload).rows)) {
+    return /** @type {Record<string, unknown>[]} */ (/** @type {{ rows: unknown[] }} */ (payload).rows);
+  }
   throw new Error(t(language, 'supabaseNoRows'));
 }
 
 /** Guesses the Supabase project directory from the migrations path. */
+/**
+ * @param {string} migrationsDir
+ * @returns {string | null}
+ */
 function guessWorkdir(migrationsDir) {
   const norm = path.resolve(migrationsDir);
   const parent = path.dirname(norm);

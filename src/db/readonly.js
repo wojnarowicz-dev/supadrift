@@ -21,6 +21,11 @@ const FORBIDDEN = [
   'refresh', 'lock', 'notify', 'listen', 'security',
 ];
 
+/**
+ * @param {unknown} sql
+ * @param {string} [lang]
+ * @returns {string}
+ */
 function assertReadOnly(sql, lang) {
   const { t } = require('../lang');
   const language = lang === 'pl' ? 'pl' : 'en';

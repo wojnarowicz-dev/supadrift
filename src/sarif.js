@@ -30,9 +30,106 @@ const { sarifReportingDescriptor } = require('./rule-meta');
 
 const SCHEMA = 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json';
 
+/**
+ * @param {unknown} v
+ * @returns {string[]}
+ */
+function strings(v) {
+  if (!Array.isArray(v)) return [];
+  return v.map((x) => String(x));
+}
+
+/**
+ * @param {unknown} v
+ * @returns {Record<string, unknown>[]}
+ */
+function records(v) {
+  if (!Array.isArray(v)) return [];
+  /** @type {Record<string, unknown>[]} */
+  const out = [];
+  for (const item of v) {
+    if (item && typeof item === 'object') out.push(/** @type {Record<string, unknown>} */ (item));
+  }
+  return out;
+}
+
+/**
+ * @param {unknown} v
+ * @returns {{ role?: string, why?: string, values?: string[] } | null}
+ */
+function suggestionOf(v) {
+  if (!v || typeof v !== 'object') return null;
+  return /** @type {{ role?: string, why?: string, values?: string[] }} */ (v);
+}
+
+/**
+ * @param {unknown} v
+ * @returns {{ createdIn?: string | null, line?: number } | null}
+ */
+function defOf(v) {
+  if (!v || typeof v !== 'object') return null;
+  return /** @type {{ createdIn?: string | null, line?: number }} */ (v);
+}
+
+/**
+ * @param {unknown} v
+ * @returns {Loc | null}
+ */
+function locOf(v) {
+  const def = defOf(v);
+  if (!def || typeof def.createdIn !== 'string') return null;
+  return { file: def.createdIn, line: def.line || 1 };
+}
+
 // Everything is `note`. The rationale is in the README, the "In CI" section.
 const POZIOM = 'note';
 
+/**
+ * @typedef {import('./types').Finding} Finding
+ * @typedef {import('./types').Touch} Touch
+ * @typedef {{ file: string, line: number }} Loc
+ * @typedef {{
+ *   key: string,
+ *   declaredIn?: string | null,
+ *   declaredLine?: number,
+ *   touched?: Touch[],
+ *   roles?: { kind?: string, role?: string, inMigrations?: unknown, inDb?: unknown }[],
+ *   flags?: { what?: string, flag?: string, inMigrations?: unknown, inDb?: unknown }[],
+ *   diffs?: { what?: string, inMigrations?: unknown, inDb?: unknown, soft?: boolean }[],
+ *   def?: Record<string, unknown>,
+ *   attrs?: unknown,
+ *   owner?: string | null,
+ *   suggestion?: { role?: string, why?: string, values?: string[] } | null,
+ *   excusedByDefinerCaller?: boolean,
+ *   where?: string,
+ *   kind?: string | null,
+ *   rls?: boolean,
+ *   force?: boolean,
+ *   columns?: { column?: string, role?: string, inMigrations?: string, inDb?: string }[],
+ *   cmd?: string
+ * }} DriftItem
+ * @typedef {{
+ *   result: import('./types').CompareResult,
+ *   expectedInfo: import('./types').ExpectedImage,
+ *   intent?: import('./types').CompareItem[] | null,
+ *   tableResult?: import('./types').CompareResult | null,
+ *   policyResult?: import('./types').CompareResult | null,
+ *   rlsIntent?: import('./types').CompareItem[] | null,
+ *   secdef?: import('./types').CompareItem[] | null,
+ *   tableGrants?: import('./types').CompareItem[] | null,
+ *   triggerResult?: import('./types').CompareResult | null,
+ *   eventTriggerResult?: import('./types').CompareResult | null,
+ *   options?: { schemas?: string[] }
+ * }} SarifCtx
+ */
+
+/**
+ * @param {number} n
+ * @param {string} jeden
+ * @param {string} kilka
+ * @param {string} wiele
+ * @returns {string}
+ */
 function plural(n, jeden, kilka, wiele) {
   if (n === 1) return n + ' ' + jeden;
   const t = n % 10;
@@ -40,6 +137,12 @@ function plural(n, jeden, kilka, wiele) {
   return n + ' ' + (t >= 2 && t <= 4 && !(h >= 12 && h <= 14) ? kilka : wiele);
 }
 
+/**
+ * @param {string} lang
+ * @param {string} en
+ * @param {string} pl
+ * @returns {string}
+ */
 function tr(lang, en, pl) {
   return lang === 'pl' ? pl : en;
 }
@@ -78,33 +181,58 @@ const TOKEN = {
   '(nie ustawiony)': { en: '(not set)', pl: '(nie ustawiony)' },
 };
 
+/**
+ * @param {string} lang
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 function show(lang, value) {
-  if (!Object.prototype.hasOwnProperty.call(TOKEN, value)) return value;
-  const token = TOKEN[value];
+  if (typeof value !== 'string' || !Object.prototype.hasOwnProperty.call(TOKEN, value)) return value;
+  const token = TOKEN[/** @type {keyof typeof TOKEN} */ (value)];
   return lang === 'pl' ? token.pl : token.en;
 }
 
+/**
+ * @param {string} lang
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 function showSearchPath(lang, value) {
   return value === '(nie ustawiony)' ? tr(lang, '(not set)', '(nie ustawiony)') : value;
 }
 
+/**
+ * @param {string} lang
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 function showGrantList(lang, value) {
   return value === '(nic)' ? tr(lang, '(none)', '(nic)') : value;
 }
 
 /** The last place in the migrations that touched this object. */
+/**
+ * @param {Touch[] | undefined} touched
+ * @returns {Loc | null}
+ */
 function fromTouched(touched) {
   if (!touched || !touched.length) return null;
   const t = touched[touched.length - 1];
-  return t.file ? { file: t.file, line: t.line || 1 } : null;
+  return t && t.file ? { file: t.file, line: t.line || 1 } : null;
 }
 
 /**
  * Collects every finding into one flat list.
  * `file` may be null — then the anchor lands on the newest migration.
  */
+/**
+ * @param {SarifCtx} ctx
+ * @param {string} lang
+ * @returns {Finding[]}
+ */
 function collectFindings(ctx, lang) {
   const language = lang === 'pl' ? 'pl' : 'en';
+  /** @type {Finding[]} */
   const w = [];
   const counts = {
     funkcji: ctx.expectedInfo.functions.size,
@@ -112,10 +240,24 @@ function collectFindings(ctx, lang) {
     polityk: ctx.expectedInfo.policies.size,
     wyzwalaczy: ctx.expectedInfo.triggers.size,
   };
+  /**
+   * @param {number} n
+   * @param {string} jeden
+   * @param {string} kilka
+   * @param {string} wiele
+   * @param {string} enOne
+   * @param {string} enMany
+   */
   const population = (n, jeden, kilka, wiele, enOne, enMany) => language === 'pl'
     ? '  (sprawdzono ' + plural(n, jeden, kilka, wiele) + ')'
     : '  (checked ' + n + ' ' + (n === 1 ? enOne : enMany) + ')';
 
+  /**
+   * @param {string} ruleId
+   * @param {string} key
+   * @param {string} msg
+   * @param {Loc | null} loc
+   */
   const add = (ruleId, key, msg, loc) => {
     w.push({ ruleId, key, message: msg, file: loc ? loc.file : null, line: loc ? loc.line : 1 });
   };
@@ -123,7 +265,7 @@ function collectFindings(ctx, lang) {
   // --- functions -------------------------------------------------------------
   for (const d of ctx.result.different) {
     const loc = fromTouched(d.touched) || (d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null);
-    for (const r of d.roles) {
+    for (const r of records(d.roles)) {
       const co = r.kind === 'brak-w-bazie'
         ? tr(language,
           'migrations grant EXECUTE to role ' + r.role + ', the database does not have that grant',
@@ -138,7 +280,7 @@ function collectFindings(ctx, lang) {
       add('supadrift/function-grant-drift', d.key + '|' + r.role,
         d.text + ' — ' + co + '.' + population(counts.funkcji, 'funkcje', 'funkcje', 'funkcji', 'function', 'functions'), loc);
     }
-    for (const a of d.attrs || []) {
+    for (const a of records(d.attrs)) {
       add('supadrift/function-attribute-drift', d.key + '|' + a.what,
         d.text + ' — ' + a.what + ': '
         + tr(language, 'migrations', 'migracje') + ' "' + showSearchPath(language, a.inMigrations) + '", '
@@ -160,12 +302,12 @@ function collectFindings(ctx, lang) {
   }
   for (const f of ctx.intent || []) {
     const loc = fromTouched(f.touched) || (f.declaredIn ? { file: f.declaredIn, line: f.declaredLine || 1 } : null);
-    const hint = f.suggestion && !f.excusedByDefinerCaller
+    const hint = suggestionOf(f.suggestion) && !f.excusedByDefinerCaller
       ? tr(language,
         ' The missing half of the pair is most likely: grant execute on function ' + f.text
-          + ' to ' + f.suggestion.role + ';',
+          + ' to ' + (suggestionOf(f.suggestion) || {}).role + ';',
         ' Brakujaca polowa pary najpewniej: grant execute on function ' + f.text
-          + ' to ' + f.suggestion.role + ';')
+          + ' to ' + (suggestionOf(f.suggestion) || {}).role + ';')
       : '';
     add('supadrift/function-unreachable', f.key,
       f.text + ' — ' + tr(language,
@@ -177,7 +319,7 @@ function collectFindings(ctx, lang) {
     add('supadrift/security-definer-search-path', f.key,
       f.text + ' — ' + show(language, f.kind) + ' (' + show(language, f.where) + '). '
       + tr(language, 'Fix: alter function ', 'Poprawka: alter function ')
-      + f.text + ' set search_path = ' + f.suggestion.values.join(', ') + ';',
+      + f.text + ' set search_path = ' + ((suggestionOf(f.suggestion) || {}).values || []).join(', ') + ';',
       f.declaredIn ? { file: f.declaredIn, line: f.declaredLine || 1 } : null);
   }
 
@@ -185,7 +327,7 @@ function collectFindings(ctx, lang) {
   if (ctx.tableResult) {
     for (const d of ctx.tableResult.different) {
       const loc = fromTouched(d.touched) || (d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null);
-      for (const f of d.flags) {
+      for (const f of records(d.flags)) {
         const flagLabel = f.flag === 'rls' ? 'ROW LEVEL SECURITY' : 'FORCE ROW LEVEL SECURITY';
         add('supadrift/table-rls-drift', d.key + '|' + f.flag,
           d.text + ' — ' + flagLabel + ': '
@@ -214,13 +356,13 @@ function collectFindings(ctx, lang) {
   }
   for (const d of ctx.tableGrants || []) {
     const loc = d.declaredIn ? { file: d.declaredIn, line: d.declaredLine || 1 } : null;
-    for (const r of d.roles) {
+    for (const r of records(d.roles)) {
       add('supadrift/table-grant-drift', d.key + '|' + r.role,
         d.text + ' — ' + tr(language, 'role ', 'rola ') + r.role + ': '
         + tr(language, 'migrations', 'migracje') + ' [' + showGrantList(language, r.inMigrations) + '], '
         + tr(language, 'database', 'baza') + ' [' + showGrantList(language, r.inDb) + '].', loc);
     }
-    for (const c of d.columns) {
+    for (const c of records(d.columns)) {
       add('supadrift/table-grant-drift', d.key + '|' + c.column + '|' + c.role,
         d.text + ', ' + tr(language, 'column ', 'kolumna ') + c.column
         + tr(language, ', role ', ', rola ') + c.role
@@ -243,8 +385,8 @@ function collectFindings(ctx, lang) {
   // --- policies --------------------------------------------------------------
   if (ctx.policyResult) {
     for (const d of ctx.policyResult.different) {
-      const loc = d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null;
-      for (const f of d.diffs) {
+      const loc = locOf(d.def);
+      for (const f of records(d.diffs)) {
         add('supadrift/policy-drift', d.key + '|' + f.what,
           d.text + ' — ' + show(language, f.what) + ': '
           + tr(language, 'migrations', 'migracje') + ' "' + show(language, f.inMigrations) + '", '
@@ -257,15 +399,15 @@ function collectFindings(ctx, lang) {
     }
     for (const d of ctx.policyResult.onlyInMigrations) {
       add('supadrift/policy-missing-in-db', d.key,
-        d.text + ' — ' + d.cmd + tr(language, ' for ', ' dla ') + d.roles.join(', ')
+        d.text + ' — ' + d.cmd + tr(language, ' for ', ' dla ') + strings(d.roles).join(', ')
         + '; ' + tr(language,
           'present in the migrations, missing from the database.',
           'jest w migracjach, nie ma w bazie.'),
-        d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null);
+        locOf(d.def));
     }
     for (const d of ctx.policyResult.onlyInDb) {
       add('supadrift/policy-missing-in-migrations', d.key,
-        d.text + ' — ' + d.cmd + tr(language, ' for ', ' dla ') + d.roles.join(', ')
+        d.text + ' — ' + d.cmd + tr(language, ' for ', ' dla ') + strings(d.roles).join(', ')
         + '; ' + tr(language,
           'present in the database, missing from the migrations.',
           'jest w bazie, nie ma w migracjach.'),
@@ -277,8 +419,8 @@ function collectFindings(ctx, lang) {
   for (const res of [ctx.triggerResult, ctx.eventTriggerResult]) {
     if (!res) continue;
     for (const d of res.different) {
-      const loc = d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null;
-      for (const f of d.diffs) {
+      const loc = locOf(d.def);
+      for (const f of records(d.diffs)) {
         add('supadrift/trigger-drift', d.key + '|' + f.what,
           d.text + ' — ' + show(language, f.what) + ': '
           + tr(language, 'migrations', 'migracje') + ' "' + show(language, f.inMigrations) + '", '
@@ -291,7 +433,7 @@ function collectFindings(ctx, lang) {
         d.text + ' — ' + tr(language,
           'present in the migrations, missing from the database; the function exists, but nothing calls it.',
           'jest w migracjach, nie ma go w bazie; funkcja istnieje, ale nic jej nie wola.'),
-        d.def && d.def.createdIn ? { file: d.def.createdIn, line: d.def.line || 1 } : null);
+        locOf(d.def));
     }
     for (const d of res.onlyInDb) {
       add('supadrift/trigger-missing-in-migrations', d.key,
@@ -304,6 +446,11 @@ function collectFindings(ctx, lang) {
   return w;
 }
 
+/**
+ * @param {string} ruleId
+ * @param {string} key
+ * @returns {string}
+ */
 function fingerprintOf(ruleId, key) {
   // We separate with a character that cannot appear in a rule id or in an
   // object key — otherwise two different findings could produce the same fingerprintOf.
@@ -314,21 +461,24 @@ function fingerprintOf(ruleId, key) {
 }
 
 /**
- * @param {object} ctx report context
- * @param {{baseDir:string, migrationsDir:string, version:string}} opts
- * @returns {{doc:object, warnings:string[], findingCount:number}}
+ * @param {SarifCtx} ctx
+ * @param {{ baseDir: string, migrationsDir: string, version: string, lang?: string }} opts
+ * @returns {{ doc: object, warnings: string[], findingCount: number }}
  */
 function buildSarif(ctx, opts) {
   const { t } = require('./lang');
   const lang = opts.lang === 'pl' ? 'pl' : 'en';
   const found = collectFindings(ctx, lang);
+  /** @type {string[]} */
   const warnings = [];
 
   // fallbackFile anchor: newest migration, line 1.
   const migrationFiles = ctx.expectedInfo.files || [];
   const fallbackFile = migrationFiles.length ? migrationFiles[migrationFiles.length - 1] : null;
 
+  /** @type {import('./types').RuleDef[]} */
   const usedRules = [];
+  /** @type {Map<string, number>} */
   const ruleIndexByName = new Map();
   for (const z of found) {
     if (!ruleIndexByName.has(z.ruleId)) {
@@ -337,6 +487,7 @@ function buildSarif(ctx, opts) {
     }
   }
 
+  /** @param {string} file */
   const relativeUri = (file) => {
     const abs = path.resolve(opts.migrationsDir, file);
     const rel = path.relative(opts.baseDir, abs).split(path.sep).join('/');
@@ -355,12 +506,13 @@ function buildSarif(ctx, opts) {
         ' Ten obiekt nie ma pliku zrodlowego w migracjach — kotwica wskazuje najnowsza migracje w zestawie, a nie miejsce bledu.')
       : z.message;
 
+    /** @type {{ ruleId: string, ruleIndex: number | undefined, level: string, message: { text: string }, partialFingerprints: { supadriftKey: string }, locations?: object[] }} */
     const wynik = {
       ruleId: z.ruleId,
       ruleIndex: ruleIndexByName.get(z.ruleId),
       level: POZIOM,
       message: { text: tekst },
-      partialFingerprints: { supadriftKey: fingerprintOf(z.ruleId, z.key) },
+      partialFingerprints: { supadriftKey: fingerprintOf(z.ruleId, z.key || z.ruleId) },
     };
     if (file) {
       wynik.locations = [{
@@ -385,7 +537,7 @@ function buildSarif(ctx, opts) {
           rules: usedRules.map((r) => sarifReportingDescriptor(r, POZIOM, lang)),
         },
       },
-      automationDetails: { id: 'supadrift/' + (ctx.options.schemas || ['public']).join('+') },
+      automationDetails: { id: 'supadrift/' + ((ctx.options && ctx.options.schemas) || ['public']).join('+') },
       results,
     }],
   };

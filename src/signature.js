@@ -18,6 +18,8 @@
 // OUT arguments do NOT enter the signature (they are not in proargtypes).
 // INOUT and VARIADIC do.
 
+/** @typedef {import('./types').Token} Token */
+
 // Aliases reduced to what pg_catalog.format_type() prints.
 const TYPE_ALIAS = new Map(Object.entries({
   int: 'integer', int4: 'integer',
@@ -47,44 +49,66 @@ const MULTIWORD = {
 
 const MODES = new Set(['in', 'out', 'inout', 'variadic']);
 
-/** Reads a type starting at position k. Returns null if there is no type there. */
+/**
+ * @param {Token[]} toks
+ * @param {number} k
+ * @returns {{ type: string, next: number } | null}
+ */
 function readType(toks, k) {
-  if (!toks[k] || toks[k].t !== 'word') return null;
+  const start = toks[k];
+  if (!start || start.t !== 'word') return null;
   let i = k;
+  /** @type {string[]} */
   const parts = [];
 
-  parts.push(toks[i].q ? toks[i].v : toks[i].v.toLowerCase());
+  parts.push(start.q ? start.v : start.v.toLowerCase());
   i++;
-  while (toks[i] && toks[i].t === 'punct' && toks[i].v === '.' && toks[i + 1] && toks[i + 1].t === 'word') {
-    parts.push('.', toks[i + 1].q ? toks[i + 1].v : toks[i + 1].v.toLowerCase());
+  for (;;) {
+    const dot = toks[i];
+    const next = toks[i + 1];
+    if (!dot || dot.t !== 'punct' || dot.v !== '.' || !next || next.t !== 'word') break;
+    parts.push('.', next.q ? next.v : next.v.toLowerCase());
     i += 2;
   }
 
-  if (parts.length === 1 && !toks[k].q) {
+  if (parts.length === 1 && !start.q) {
     const base = parts[0];
     if (base === 'timestamp' || base === 'time') {
       let j = i;
-      if (toks[j] && toks[j].t === 'punct' && toks[j].v === '(') j = skipParens(toks, j);
-      if (toks[j] && toks[j].t === 'word' && (toks[j].v === 'with' || toks[j].v === 'without')
-        && toks[j + 1] && toks[j + 1].v === 'time' && toks[j + 2] && toks[j + 2].v === 'zone') {
-        parts.push(' ', toks[j].v, ' time zone');
+      const maybePrec = toks[j];
+      if (maybePrec && maybePrec.t === 'punct' && maybePrec.v === '(') j = skipParens(toks, j);
+      const zone0 = toks[j];
+      const zone1 = toks[j + 1];
+      const zone2 = toks[j + 2];
+      if (zone0 && zone0.t === 'word' && (zone0.v === 'with' || zone0.v === 'without')
+        && zone1 && zone1.v === 'time' && zone2 && zone2.v === 'zone') {
+        parts.push(' ', zone0.v, ' time zone');
         i = j + 3;
       }
-    } else if (MULTIWORD[base] && toks[i] && toks[i].t === 'word' && MULTIWORD[base].includes(toks[i].v)) {
-      parts.push(' ', toks[i].v);
-      i++;
+    } else if (base && Object.prototype.hasOwnProperty.call(MULTIWORD, base)) {
+      const extras = MULTIWORD[/** @type {keyof typeof MULTIWORD} */ (base)];
+      const cur = toks[i];
+      if (extras && cur && cur.t === 'word' && extras.includes(cur.v)) {
+        parts.push(' ', cur.v);
+        i++;
+      }
     }
   }
 
   // length/precision modifier — Postgres ignores it for function arguments
-  if (toks[i] && toks[i].t === 'punct' && toks[i].v === '(') i = skipParens(toks, i);
+  const afterType = toks[i];
+  if (afterType && afterType.t === 'punct' && afterType.v === '(') i = skipParens(toks, i);
 
   // array dimensions
   let dims = '';
-  while (toks[i] && toks[i].t === 'punct' && toks[i].v === '[') {
+  for (;;) {
+    const bracket = toks[i];
+    if (!bracket || bracket.t !== 'punct' || bracket.v !== '[') break;
     let j = i + 1;
-    if (toks[j] && toks[j].t === 'num') j++;
-    if (!toks[j] || toks[j].v !== ']') break;
+    const maybeNum = toks[j];
+    if (maybeNum && maybeNum.t === 'num') j++;
+    const close = toks[j];
+    if (!close || close.v !== ']') break;
     dims += '[]';
     i = j + 1;
   }
@@ -92,23 +116,33 @@ function readType(toks, k) {
   return { type: normalizeType(parts.join('') + dims), next: i };
 }
 
+/**
+ * @param {Token[]} toks
+ * @param {number} i
+ * @returns {number}
+ */
 function skipParens(toks, i) {
   let depth = 0;
   for (; i < toks.length; i++) {
-    if (toks[i].t !== 'punct') continue;
-    if (toks[i].v === '(') depth++;
-    else if (toks[i].v === ')') { depth--; if (depth === 0) return i + 1; }
+    const tok = toks[i];
+    if (!tok || tok.t !== 'punct') continue;
+    if (tok.v === '(') depth++;
+    else if (tok.v === ')') { depth--; if (depth === 0) return i + 1; }
   }
   return i;
 }
 
 const ARRAY_TAIL = /((\[\])+)$/;
 
+/**
+ * @param {unknown} raw
+ * @returns {string}
+ */
 function normalizeType(raw) {
   let t = String(raw).trim().replace(/\s+/g, ' ');
   let dims = '';
   const m = ARRAY_TAIL.exec(t);
-  if (m) { dims = m[1]; t = t.slice(0, -dims.length); }
+  if (m && m[1]) { dims = m[1]; t = t.slice(0, -dims.length); }
   const lower = t.toLowerCase();
   let bare = lower;
   for (const pfx of ['pg_catalog.', 'public.']) if (bare.startsWith(pfx)) bare = bare.slice(pfx.length);
@@ -116,17 +150,22 @@ function normalizeType(raw) {
   return (mapped || bare) + dims;
 }
 
-/** Splits argument-list tokens (what is BETWEEN the parentheses) into signature types. */
+/**
+ * @param {Token[]} toks
+ * @returns {string[]}
+ */
 function argTypesFromTokens(toks) {
   const groups = splitTopLevel(toks, ',');
+  /** @type {string[]} */
   const types = [];
   for (const g of groups) {
     let t = trimDefault(g);
     if (!t.length) continue;
 
     let mode = 'in';
-    if (t[0].t === 'word' && !t[0].q && MODES.has(t[0].v) && t.length > 1) {
-      mode = t[0].v;
+    const first = t[0];
+    if (first && first.t === 'word' && !first.q && MODES.has(first.v) && t.length > 1) {
+      mode = first.v;
       t = t.slice(1);
     }
     if (mode === 'out') continue; // does not enter the signature
@@ -142,16 +181,29 @@ function argTypesFromTokens(toks) {
   return types;
 }
 
+/**
+ * @param {Token[]} toks
+ * @returns {Token[]}
+ */
 function trimDefault(toks) {
   for (let i = 0; i < toks.length; i++) {
-    if (toks[i].t === 'word' && !toks[i].q && toks[i].v === 'default') return toks.slice(0, i);
-    if (toks[i].t === 'punct' && toks[i].v === '=') return toks.slice(0, i);
+    const tok = toks[i];
+    if (!tok) continue;
+    if (tok.t === 'word' && !tok.q && tok.v === 'default') return toks.slice(0, i);
+    if (tok.t === 'punct' && tok.v === '=') return toks.slice(0, i);
   }
   return toks;
 }
 
+/**
+ * @param {Token[]} toks
+ * @param {string} sep
+ * @returns {Token[][]}
+ */
 function splitTopLevel(toks, sep) {
+  /** @type {Token[][]} */
   const out = [];
+  /** @type {Token[]} */
   let cur = [];
   let depth = 0;
   for (const tk of toks) {
@@ -166,26 +218,46 @@ function splitTopLevel(toks, sep) {
   return out;
 }
 
-/** Reads a qualified name: [schema.]name */
+/**
+ * @param {Token[]} toks
+ * @param {number} k
+ * @returns {{ schema: string | null, name: string, next: number } | null}
+ */
 function readQualifiedName(toks, k) {
-  if (!toks[k] || toks[k].t !== 'word') return null;
-  const parts = [toks[k].q ? toks[k].v : toks[k].v.toLowerCase()];
+  const start = toks[k];
+  if (!start || start.t !== 'word') return null;
+  const parts = [start.q ? start.v : start.v.toLowerCase()];
   let i = k + 1;
-  while (toks[i] && toks[i].t === 'punct' && toks[i].v === '.' && toks[i + 1] && toks[i + 1].t === 'word') {
-    parts.push(toks[i + 1].q ? toks[i + 1].v : toks[i + 1].v.toLowerCase());
+  for (;;) {
+    const dot = toks[i];
+    const next = toks[i + 1];
+    if (!dot || dot.t !== 'punct' || dot.v !== '.' || !next || next.t !== 'word') break;
+    parts.push(next.q ? next.v : next.v.toLowerCase());
     i += 2;
   }
   const name = parts[parts.length - 1];
-  const schema = parts.length > 1 ? parts[parts.length - 2] : null;
+  if (!name) return null;
+  const schema = parts.length > 1 ? (parts[parts.length - 2] || null) : null;
   return { schema, name, next: i };
 }
 
-/** Comparison key. argtypes === null means "any overload". */
+/**
+ * @param {string | null | undefined} schema
+ * @param {string} name
+ * @param {string[] | null} argtypes
+ * @returns {string}
+ */
 function sigKey(schema, name, argtypes) {
   const s = schema || 'public';
   return argtypes === null ? s + '.' + name + '(*)' : s + '.' + name + '(' + argtypes.join(',') + ')';
 }
 
+/**
+ * @param {string | null | undefined} schema
+ * @param {string} name
+ * @param {string[] | null} argtypes
+ * @returns {string}
+ */
 function sigText(schema, name, argtypes) {
   const s = schema || 'public';
   return argtypes === null ? s + '.' + name + '(...)' : s + '.' + name + '(' + argtypes.join(', ') + ')';

@@ -7,11 +7,34 @@ const { redact } = require('./secrets');
 // Escaping follows actions/toolkit: data escapes %, CR, LF; properties also
 // escape colon and comma so file paths cannot break the command parser.
 
+/**
+ * @typedef {{
+ *   ruleId?: string,
+ *   level?: string,
+ *   message?: string | { text?: string },
+ *   file?: string,
+ *   line?: number,
+ *   locations?: { physicalLocation?: { artifactLocation?: { uri?: string }, region?: { startLine?: number } } }[]
+ * }} GithubFinding
+ */
+
+/**
+ * @typedef {{ runs?: { results?: GithubFinding[] }[] }} SarifDoc
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function toCommandValue(value) {
   if (value === undefined || value === null) return '';
   return String(value);
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function escapeData(value) {
   return toCommandValue(value)
     .replace(/%/g, '%25')
@@ -19,6 +42,10 @@ function escapeData(value) {
     .replace(/\n/g, '%0A');
 }
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function escapeProperty(value) {
   return toCommandValue(value)
     .replace(/%/g, '%25')
@@ -28,6 +55,10 @@ function escapeProperty(value) {
     .replace(/,/g, '%2C');
 }
 
+/**
+ * @param {unknown} level
+ * @returns {string}
+ */
 function commandForLevel(level) {
   switch (level) {
     case 'error':
@@ -42,25 +73,48 @@ function commandForLevel(level) {
   }
 }
 
+/**
+ * @param {GithubFinding} finding
+ * @returns {string}
+ */
 function formatGithubAnnotation(finding) {
   const command = commandForLevel(finding.level);
   const props = [];
   if (finding.file) props.push('file=' + escapeProperty(finding.file));
   if (finding.line) props.push('line=' + escapeProperty(String(finding.line)));
   const prefix = props.length ? '::' + command + ' ' + props.join(',') + '::' : '::' + command + '::';
-  const body = '[' + finding.ruleId + '] ' + (finding.message || '');
+  const message = typeof finding.message === 'string'
+    ? finding.message
+    : (finding.message && finding.message.text) || '';
+  const body = '[' + finding.ruleId + '] ' + message;
   return prefix + escapeData(body);
 }
 
+/**
+ * @param {GithubFinding[]} findings
+ * @returns {string}
+ */
 function formatGithubOutput(findings) {
   if (!findings.length) return '';
   return findings.map(formatGithubAnnotation).join('\n') + '\n';
 }
 
+/**
+ * @param {unknown} doc
+ * @returns {GithubFinding[]}
+ */
 function resultsOf(doc) {
-  return (doc && doc.runs && doc.runs[0] && doc.runs[0].results) ? doc.runs[0].results : [];
+  if (!doc || typeof doc !== 'object') return [];
+  const runs = /** @type {{ runs?: unknown }} */ (doc).runs;
+  if (!Array.isArray(runs) || !runs[0] || typeof runs[0] !== 'object') return [];
+  const results = /** @type {{ results?: unknown }} */ (runs[0]).results;
+  return Array.isArray(results) ? /** @type {GithubFinding[]} */ (results) : [];
 }
 
+/**
+ * @param {GithubFinding} result
+ * @returns {string}
+ */
 function locationOf(result) {
   const loc = result.locations && result.locations[0] && result.locations[0].physicalLocation;
   if (!loc) return '';
@@ -69,11 +123,17 @@ function locationOf(result) {
   return uri ? uri + ':' + line : '';
 }
 
+/**
+ * @param {unknown} doc
+ * @returns {GithubFinding[]}
+ */
 function findingsFromSarif(doc) {
   return resultsOf(doc).map((result) => ({
     ruleId: result.ruleId,
     level: result.level || 'warning',
-    message: result.message && result.message.text ? result.message.text : '',
+    message: result.message && typeof result.message === 'object' && result.message.text
+      ? result.message.text
+      : (typeof result.message === 'string' ? result.message : ''),
     file: (() => {
       const loc = result.locations && result.locations[0] && result.locations[0].physicalLocation;
       return loc && loc.artifactLocation ? loc.artifactLocation.uri : '';
@@ -85,6 +145,10 @@ function findingsFromSarif(doc) {
   }));
 }
 
+/**
+ * @param {unknown} doc
+ * @returns {string}
+ */
 function humanSummary(doc) {
   const results = resultsOf(doc);
   if (results.length === 0) {
@@ -97,7 +161,8 @@ function humanSummary(doc) {
       '[' + (result.level || 'warning') + '] [' + result.ruleId + ']'
       + (loc ? ' ' + loc : '')
       + ' '
-      + ((result.message && result.message.text) || '')
+      + ((result.message && typeof result.message === 'object' && result.message.text)
+        || (typeof result.message === 'string' ? result.message : ''))
     );
   }
   return lines.join('\n') + '\n';
@@ -105,6 +170,10 @@ function humanSummary(doc) {
 
 const SUMMARY_ROW_CAP = 50;
 
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
 function escapeCell(value) {
   return String(value || '')
     .replace(/&/g, '&amp;')
@@ -115,6 +184,10 @@ function escapeCell(value) {
     .replace(/\r?\n/g, ' ');
 }
 
+/**
+ * @param {unknown} doc
+ * @returns {string}
+ */
 function markdownSummary(doc) {
   const results = resultsOf(doc);
   if (results.length === 0) {
@@ -132,7 +205,9 @@ function markdownSummary(doc) {
       '| ' + escapeCell(result.ruleId)
       + ' | ' + escapeCell(result.level || 'warning')
       + ' | ' + escapeCell(locationOf(result))
-      + ' | ' + escapeCell(result.message && result.message.text)
+      + ' | ' + escapeCell(result.message && typeof result.message === 'object'
+        ? result.message.text
+        : result.message)
       + ' |'
     );
   }
@@ -145,6 +220,9 @@ function markdownSummary(doc) {
   return rows.join('\n');
 }
 
+/**
+ * @param {unknown} exitCode
+ */
 function couldNotCheckSummary(exitCode) {
   const code = exitCode || 2;
   return {
@@ -154,6 +232,9 @@ function couldNotCheckSummary(exitCode) {
   };
 }
 
+/**
+ * @param {{ sarifPath?: string, format?: string, annotations?: string, stepSummary?: string, exitCode?: string | number | null }} opts
+ */
 function writeActionReport(opts) {
   const sarifPath = opts.sarifPath;
   const format = String(opts.format || 'sarif').toLowerCase();
@@ -176,6 +257,7 @@ function writeActionReport(opts) {
     return;
   }
 
+  /** @type {unknown} */
   const doc = JSON.parse(fs.readFileSync(sarifPath, 'utf8'));
 
   if (format === 'sarif') {

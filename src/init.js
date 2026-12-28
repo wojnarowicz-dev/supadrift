@@ -6,19 +6,32 @@
 const fs = require('fs');
 const path = require('path');
 const { t } = require('./lang');
+const { taggedError } = require('./errors');
 
 const CHECKOUT_SHA = 'd23441a48e516b6c34aea4fa41551a30e30af803';
 const SETUP_NODE_SHA = '249970729cb0ef3589644e2896645e5dc5ba9c38';
 const WORKFLOW_REL_PARTS = ['.github', 'workflows', 'supadrift.yml'];
 
+/**
+ * @param {unknown} rel
+ * @returns {string}
+ */
 function posixRel(rel) {
   return String(rel).split(/[\\/]/).filter(Boolean).join('/');
 }
 
+/**
+ * @param {string} cwd
+ * @returns {string}
+ */
 function workflowPath(cwd) {
   return path.join(cwd, ...WORKFLOW_REL_PARTS);
 }
 
+/**
+ * @param {string} abs
+ * @returns {boolean}
+ */
 function isDirectoryOrDirLink(abs) {
   try {
     return fs.statSync(abs).isDirectory();
@@ -27,6 +40,10 @@ function isDirectoryOrDirLink(abs) {
   }
 }
 
+/**
+ * @param {string} abs
+ * @returns {string[]}
+ */
 function listDirNames(abs) {
   try {
     return fs.readdirSync(abs, { withFileTypes: true })
@@ -43,6 +60,11 @@ function listDirNames(abs) {
  * Prefer an exact match, then a case-insensitive match so Windows and
  * default macOS volumes keep the committed spelling for Linux CI.
  */
+/**
+ * @param {string} abs
+ * @param {string} wanted
+ * @returns {string | null}
+ */
 function findDirName(abs, wanted) {
   const names = listDirNames(abs);
   const exact = names.find((name) => name === wanted);
@@ -57,6 +79,10 @@ function findDirName(abs, wanted) {
  * Paths returned for YAML always use `/`, including on Windows, and keep
  * the spelling stored on disk.
  */
+/**
+ * @param {string} cwd
+ * @returns {string}
+ */
 function detectMigrationsDir(cwd) {
   const supabase = findDirName(cwd, 'supabase');
   if (supabase) {
@@ -68,6 +94,10 @@ function detectMigrationsDir(cwd) {
   return 'supabase/migrations';
 }
 
+/**
+ * @param {string} migrationsDir
+ * @returns {string}
+ */
 function renderWorkflow(migrationsDir) {
   const migrations = posixRel(migrationsDir || 'supabase/migrations');
   return [
@@ -104,12 +134,18 @@ function renderWorkflow(migrationsDir) {
   ].join('\n');
 }
 
+/**
+ * @param {string} msg
+ * @returns {import('./errors').SupadriftError}
+ */
 function exitError(msg) {
-  const err = new Error(msg);
-  err.supadriftExit = 2;
-  return err;
+  return taggedError(msg, 2);
 }
 
+/**
+ * @param {string[]} argv
+ * @param {string} lang
+ */
 function parseInitArgs(argv, lang) {
   const language = lang === 'pl' ? 'pl' : 'en';
   const o = { dryRun: false, force: false, help: false };
@@ -135,6 +171,10 @@ function parseInitArgs(argv, lang) {
   return o;
 }
 
+/**
+ * @param {string} lang
+ * @returns {string}
+ */
 function initHelp(lang) {
   if (lang === 'pl') {
     return [

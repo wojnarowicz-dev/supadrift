@@ -12,6 +12,13 @@
 // This module covers --help and CLI error messages. The drift report in
 // src/report.js follows the same language.
 
+/** @typedef {import('./types').Lang} Lang */
+
+/**
+ * @param {string[]} argv
+ * @param {number} i
+ * @returns {{ missing?: boolean, value?: string, nextIndex: number } | null}
+ */
 function readLangFlag(argv, i) {
   const a = argv[i];
   if (a === '--lang') {
@@ -29,6 +36,10 @@ function readLangFlag(argv, i) {
   return null;
 }
 
+/**
+ * @param {string[]} argv
+ * @returns {{ missing?: boolean, value?: string } | null}
+ */
 function langFromArgv(argv) {
   let found = null;
   let problem = null;
@@ -47,6 +58,11 @@ function langFromArgv(argv) {
   return problem || found;
 }
 
+/**
+ * @param {string[] | undefined} argv
+ * @param {NodeJS.ProcessEnv | undefined} env
+ * @returns {Lang}
+ */
 function detectLang(argv, env) {
   const fromArg = langFromArgv(argv || []);
   if (fromArg && fromArg.value) return fromArg.value === 'pl' ? 'pl' : 'en';
@@ -55,11 +71,17 @@ function detectLang(argv, env) {
   return /^pl/i.test(locale) ? 'pl' : 'en';
 }
 
+/**
+ * @param {string[] | undefined} argv
+ * @returns {string | null}
+ */
 function invalidLang(argv) {
   const fromArg = langFromArgv(argv || []);
   if (!fromArg) return null;
   if (fromArg.missing) return '';
-  if (fromArg.value !== 'en' && fromArg.value !== 'pl') return fromArg.value;
+  if (typeof fromArg.value === 'string' && fromArg.value !== 'en' && fromArg.value !== 'pl') {
+    return fromArg.value;
+  }
   return null;
 }
 
@@ -332,14 +354,25 @@ const S = {
   },
 };
 
+/**
+ * @param {string} lang
+ * @param {string} key
+ * @param {...unknown} args
+ * @returns {string}
+ */
 function t(lang, key, ...args) {
-  const entry = S[key];
+  const table = /** @type {Record<string, { en: string, pl: string }>} */ (S);
+  const entry = table[key];
   if (!entry) return '[[' + key + ']]';
-  let out = entry[lang] !== undefined ? entry[lang] : entry.en;
+  let out = lang === 'pl' ? entry.pl : entry.en;
   args.forEach((a, i) => { out = out.split('{' + i + '}').join(String(a)); });
   return out;
 }
 
+/**
+ * @param {string} lang
+ * @returns {string}
+ */
 function helpText(lang) {
   if (lang === 'pl') {
     return [

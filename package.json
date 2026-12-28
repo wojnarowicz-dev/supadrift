@@ -46,7 +46,8 @@
   },
   "scripts": {
     "test": "node --test",
-    "gate": "node tools/readme-gate.js"
+    "gate": "node tools/readme-gate.js",
+    "typecheck": "npm --prefix .ci/typecheck exec -- tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "pg": "^8.13.1"

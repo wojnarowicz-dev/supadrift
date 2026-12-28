@@ -7,7 +7,17 @@ const { auditRlsMigrations, buildRlsSarif, renderRlsReport } = require('./rls-au
 const { buildExpected } = require('./expected');
 const { loadConfigFile } = require('./config');
 
-const PKG = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+/** @type {unknown} */
+const PKG_RAW = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+if (!PKG_RAW || typeof PKG_RAW !== 'object'
+  || typeof (/** @type {{ name?: unknown }} */ (PKG_RAW).name) !== 'string'
+  || typeof (/** @type {{ version?: unknown }} */ (PKG_RAW).version) !== 'string') {
+  throw new Error('invalid package.json');
+}
+const PKG = {
+  name: /** @type {{ name: string }} */ (PKG_RAW).name,
+  version: /** @type {{ version: string }} */ (PKG_RAW).version,
+};
 const PROTOCOL_VERSION = '2024-11-05';
 
 const TOOLS = [
@@ -64,6 +74,10 @@ const TOOLS = [
   },
 ];
 
+/**
+ * @param {unknown} name
+ * @param {Record<string, unknown>} [args]
+ */
 function handleToolCall(name, args = {}) {
   if (name === 'supadrift_rls_audit') {
     const dir = args.migrationsDir;
@@ -87,8 +101,10 @@ function handleToolCall(name, args = {}) {
     });
     const lists = loaded ? loaded.lists : { allowNoPolicy: [], allowSearchPath: [] };
     const audit = auditRlsMigrations(resolved, {
-      schemas: Array.isArray(args.schemas) && args.schemas.length ? args.schemas : ['public'],
-      asOf: args.asOf || null,
+      schemas: Array.isArray(args.schemas) && args.schemas.length
+        ? args.schemas.filter((s) => typeof s === 'string')
+        : ['public'],
+      asOf: typeof args.asOf === 'string' ? args.asOf : null,
       allowNoPolicy: lists.allowNoPolicy,
       allowSearchPath: lists.allowSearchPath,
     });
@@ -126,8 +142,13 @@ function handleToolCall(name, args = {}) {
         content: [{ type: 'text', text: 'Migrations directory not found: ' + resolved }],
       };
     }
-    const schemas = Array.isArray(args.schemas) && args.schemas.length ? args.schemas : ['public'];
-    const expected = buildExpected(resolved, { schemas, asOf: args.asOf || null });
+    const schemas = Array.isArray(args.schemas) && args.schemas.length
+      ? args.schemas.filter((s) => typeof s === 'string')
+      : ['public'];
+    const expected = buildExpected(resolved, {
+      schemas: schemas.length ? schemas : ['public'],
+      asOf: typeof args.asOf === 'string' ? args.asOf : null,
+    });
     const summary = {
       migrationsDir: resolved,
       files: expected.files,
@@ -174,16 +195,23 @@ function handleToolCall(name, args = {}) {
   };
 }
 
+/**
+ * @param {unknown} msg
+ */
 function handleMessage(msg) {
-  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string' || !msg.method) {
+  const incoming = msg && typeof msg === 'object' && !Array.isArray(msg)
+    ? /** @type {{ jsonrpc?: unknown, method?: unknown, id?: unknown }} */ (msg)
+    : null;
+  if (!incoming || incoming.jsonrpc !== '2.0' || typeof incoming.method !== 'string' || !incoming.method) {
     return {
       jsonrpc: '2.0',
-      id: msg && typeof msg === 'object' && !Array.isArray(msg) && msg.id !== undefined ? msg.id : null,
+      id: incoming && incoming.id !== undefined ? incoming.id : null,
       error: { code: -32600, message: 'Invalid Request' },
     };
   }
 
-  const { id, method, params } = msg;
+  const rec = /** @type {{ id?: unknown, method: string, params?: unknown }} */ (msg);
+  const { id, method, params } = rec;
 
   // JSON-RPC 2.0 notifications omit id and must not receive a response
   if (id === undefined) {
@@ -211,8 +239,13 @@ function handleMessage(msg) {
   }
 
   if (method === 'tools/call') {
-    const toolName = params && params.name;
-    const toolArgs = (params && params.arguments) || {};
+    const paramRec = params && typeof params === 'object' && !Array.isArray(params)
+      ? /** @type {{ name?: unknown, arguments?: unknown }} */ (params)
+      : {};
+    const toolName = paramRec.name;
+    const toolArgs = paramRec.arguments && typeof paramRec.arguments === 'object' && !Array.isArray(paramRec.arguments)
+      ? /** @type {Record<string, unknown>} */ (paramRec.arguments)
+      : {};
     try {
       const result = handleToolCall(toolName, toolArgs);
       return { jsonrpc: '2.0', id, result };
@@ -222,7 +255,7 @@ function handleMessage(msg) {
         id,
         result: {
           isError: true,
-          content: [{ type: 'text', text: err && err.message ? err.message : String(err) }],
+          content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
         },
       };
     }
@@ -241,6 +274,7 @@ function startMcpServer(input = process.stdin, output = process.stdout) {
   rl.on('line', (line) => {
     const trimmed = line.trim();
     if (!trimmed) return;
+    /** @type {unknown} */
     let msg;
     try {
       msg = JSON.parse(trimmed);

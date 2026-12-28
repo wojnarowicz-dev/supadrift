@@ -31,8 +31,15 @@
 
 const { defaultAclKey } = require('./introspect');
 
+/** @typedef {import('./types').TableRecord} TableRecord */
+/** @typedef {import('./types').TableGrantOp} TableGrantOp */
+
 const ALL_PRIVS_BASE = ['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger'];
 
+/**
+ * @param {number} serverVersion
+ * @returns {string[]}
+ */
 function allPrivsFor(serverVersion) {
   // MAINTAIN arrived in Postgres 17. On an older server ALL does not include
   // it, and counting it would create drift on every `grant all`.
@@ -41,7 +48,12 @@ function allPrivsFor(serverVersion) {
     : ALL_PRIVS_BASE.slice();
 }
 
+/**
+ * @param {Map<string, Set<string>>} acl
+ * @returns {Map<string, Set<string>>}
+ */
 function cloneAcl(acl) {
+  /** @type {Map<string, Set<string>>} */
   const out = new Map();
   for (const [role, privs] of acl) out.set(role, new Set(privs));
   return out;
@@ -51,8 +63,14 @@ function cloneAcl(acl) {
  * Replays operations from the migrations onto the baseline from the database.
  * @returns {{table: Map<string,Set<string>>, columns: Map<string, Map<string,Set<string>>>}}
  */
+/**
+ * @param {TableGrantOp[] | undefined} ops
+ * @param {Map<string, Set<string>> | undefined} baseline
+ * @param {number} serverVersion
+ */
 function replay(ops, baseline, serverVersion) {
   const table = cloneAcl(baseline || new Map());
+  /** @type {Map<string, Map<string, Set<string>>>} */
   const columns = new Map(); // column -> Map<role, Set<priv>>
   const ALL = allPrivsFor(serverVersion);
 
@@ -63,13 +81,17 @@ function replay(ops, baseline, serverVersion) {
       if (op.op === 'grant') {
         if (privs.length) {
           if (!table.has(role)) table.set(role, new Set());
-          for (const p of privs) table.get(role).add(p);
+          const rolePrivs = table.get(role);
+          if (rolePrivs) for (const p of privs) rolePrivs.add(p);
         }
         for (const cp of op.columnPrivs || []) {
-          for (const col of cp.columns) {
+          for (const col of cp.columns || []) {
             if (!columns.has(col)) columns.set(col, new Map());
-            if (!columns.get(col).has(role)) columns.get(col).set(role, new Set());
-            columns.get(col).get(role).add(cp.name);
+            const perCol = columns.get(col);
+            if (!perCol) continue;
+            if (!perCol.has(role)) perCol.set(role, new Set());
+            const colPrivs = perCol.get(role);
+            if (colPrivs) colPrivs.add(cp.name);
           }
         }
       } else {
@@ -90,9 +112,10 @@ function replay(ops, baseline, serverVersion) {
             }
           }
           for (const cp of op.columnPrivs || []) {
-            for (const col of cp.columns) {
-              const s = columns.get(col) && columns.get(col).get(role);
-              if (s) { s.delete(cp.name); if (s.size === 0) columns.get(col).delete(role); }
+            for (const col of cp.columns || []) {
+              const perCol = columns.get(col);
+              const s = perCol && perCol.get(role);
+              if (s && perCol) { s.delete(cp.name); if (s.size === 0) perCol.delete(role); }
             }
           }
         }
@@ -104,10 +127,19 @@ function replay(ops, baseline, serverVersion) {
   return { table, columns };
 }
 
+/**
+ * @param {Set<string>} s
+ * @returns {string}
+ */
 function setText(s) {
   return [...s].sort().join(', ') || '(nic)';
 }
 
+/**
+ * @param {Set<string>} a
+ * @param {Set<string>} b
+ * @returns {boolean}
+ */
 function sameSet(a, b) {
   if (a.size !== b.size) return false;
   for (const x of a) if (!b.has(x)) return false;
@@ -115,31 +147,35 @@ function sameSet(a, b) {
 }
 
 /**
- * @param {Map} expectedTables table image from the migrations (with the `ops` list)
- * @param {Map} actualTables   tables from the database (with `acl` and `owner`)
- * @param {Map} actualColumns  column grants from the database
- * @param {{bySchemaOwner:Map, serverVersion:number}} defaults
+ * @param {Map<string, TableRecord>} expectedTables
+ * @param {Map<string, TableRecord>} actualTables
+ * @param {Map<string, Map<string, Map<string, Set<string>>>>} actualColumns
+ * @param {{ bySchemaOwner: Map<string, Map<string, Set<string>>>, serverVersion: number }} defaults
+ * @param {{ ignoreRoles?: string[] }} [opts]
  */
 function compareTableGrants(expectedTables, actualTables, actualColumns, defaults, opts = {}) {
   const ignoreRoles = new Set(opts.ignoreRoles || []);
+  /** @type {import('./types').CompareItem[]} */
   const findings = [];
 
   for (const key of [...expectedTables.keys()].sort()) {
     const e = expectedTables.get(key);
     const a = actualTables.get(key);
-    if (!a) continue; // a missing table in the database is reported by a separate check
+    if (!e || !a) continue; // a missing table in the database is reported by a separate check
 
-    const baseline = defaults.bySchemaOwner.get(defaultAclKey(e.schema, a.owner))
-      || defaults.bySchemaOwner.get(defaultAclKey(String(), a.owner))
+    const owner = a.owner || '';
+    const baseline = defaults.bySchemaOwner.get(defaultAclKey(e.schema, owner))
+      || defaults.bySchemaOwner.get(defaultAclKey(String(), owner))
       || new Map();
     const want = replay(e.ops, baseline, defaults.serverVersion);
 
     const roleDiffs = [];
-    const roles = new Set([...want.table.keys(), ...a.acl.keys()]);
+    const actualAcl = a.acl || new Map();
+    const roles = new Set([...want.table.keys(), ...actualAcl.keys()]);
     for (const role of [...roles].sort()) {
       if (role === '__owner__' || ignoreRoles.has(role)) continue;
       const w = want.table.get(role) || new Set();
-      const g = a.acl.get(role) || new Set();
+      const g = actualAcl.get(role) || new Set();
       if (!sameSet(w, g)) {
         roleDiffs.push({ role, inMigrations: setText(w), inDb: setText(g) });
       }
@@ -164,7 +200,7 @@ function compareTableGrants(expectedTables, actualTables, actualColumns, default
 
     if (roleDiffs.length || colDiffs.length) {
       findings.push({
-        key, text: key, owner: a.owner,
+        key, text: key, owner: a.owner || null,
         declaredIn: e.createdIn,
         roles: roleDiffs,
         columns: colDiffs,

@@ -30,20 +30,26 @@
 
 const { tokenize } = require('./tokenizer');
 
-/** Strips parentheses wrapping the whole expression, as many times as needed. */
+/** @typedef {import('./types').Token} Token */
+
+/**
+ * @param {Token[]} toks
+ * @returns {Token[]}
+ */
 function stripOuterParens(toks) {
   let t = toks;
   for (;;) {
     if (t.length < 2) return t;
     const first = t[0];
     const last = t[t.length - 1];
-    if (first.t !== 'punct' || first.v !== '(' || last.t !== 'punct' || last.v !== ')') return t;
+    if (!first || !last || first.t !== 'punct' || first.v !== '(' || last.t !== 'punct' || last.v !== ')') return t;
     let depth = 0;
     let matchesLast = true;
     for (let i = 0; i < t.length; i++) {
-      if (t[i].t !== 'punct') continue;
-      if (t[i].v === '(') depth++;
-      else if (t[i].v === ')') {
+      const tok = t[i];
+      if (!tok || tok.t !== 'punct') continue;
+      if (tok.v === '(') depth++;
+      else if (tok.v === ')') {
         depth--;
         if (depth === 0 && i !== t.length - 1) { matchesLast = false; break; }
       }
@@ -53,11 +59,16 @@ function stripOuterParens(toks) {
   }
 }
 
-/** Removes select-list aliases that pg_get_expr() adds itself. */
+/**
+ * @param {Token[]} toks
+ * @returns {Token[]}
+ */
 function dropSelectAliases(toks) {
+  /** @type {Token[]} */
   const out = [];
   for (let i = 0; i < toks.length; i++) {
     const tk = toks[i];
+    if (!tk) continue;
     const next = toks[i + 1];
     const after = toks[i + 2];
     const isAlias = tk.t === 'word' && !tk.q && tk.v === 'as'
@@ -71,6 +82,10 @@ function dropSelectAliases(toks) {
   return out;
 }
 
+/**
+ * @param {Token[]} toks
+ * @returns {string}
+ */
 function render(toks) {
   return toks.map((tk) => {
     if (tk.t === 'word') return tk.q ? '"' + tk.v + '"' : tk.v;
@@ -80,7 +95,10 @@ function render(toks) {
   }).join(' ');
 }
 
-/** @param {string|Array} input expression text or already-tokenized input */
+/**
+ * @param {string | Token[] | null | undefined} input
+ * @returns {string | null}
+ */
 function normalizeExpr(input) {
   if (input === null || input === undefined) return null;
   const toks = typeof input === 'string' ? tokenize(input) : input;

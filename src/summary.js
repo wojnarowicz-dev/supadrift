@@ -29,11 +29,16 @@
 // run prints their names.
 
 /**
- * @param parts named by the caller, which is the only place that knows which
- *              of its numbers is which state.
+ * @typedef {import('./types').ScanSummary} ScanSummary
+ */
+
+/**
+ * @param {{ actionable?: number, explained?: number, notApplicable?: number, couldNotBeRead?: number } | null | undefined} parts
+ * @returns {ScanSummary}
  */
 function summaryOf(parts) {
   const p = parts || {};
+  /** @param {unknown} v */
   const n = (v) => (typeof v === 'number' ? v : 0);
 
   const couldNotBeRead = n(p.couldNotBeRead);
@@ -70,6 +75,11 @@ function summaryOf(parts) {
  * Security tab rather than to the build, and a first encounter with a tool
  * that breaks the build is the last encounter.
  */
+/**
+ * @param {ScanSummary} summary
+ * @param {{ sarif?: boolean } | null | undefined} opts
+ * @returns {number}
+ */
 function exitCodeFor(summary, opts) {
   const o = opts || {};
   if (summary.unreachableIs.couldNotBeRead > 0 && summary.actionable === 0) return 2;
@@ -100,11 +110,17 @@ function exitCodeFor(summary, opts) {
  * "which ones did my allow-list swallow?" needs the items, and that is the
  * question that comes straight after the number.
  */
+/**
+ * @template T
+ * @param {T[]} findings
+ * @param {unknown[]} setAside
+ * @returns {T[] & { setAside: unknown[] }}
+ */
 function withSetAside(findings, setAside) {
   Object.defineProperty(findings, 'setAside', {
     value: setAside, enumerable: false, writable: false, configurable: true,
   });
-  return findings;
+  return /** @type {T[] & { setAside: unknown[] }} */ (findings);
 }
 
 module.exports = { summaryOf, exitCodeFor, withSetAside };

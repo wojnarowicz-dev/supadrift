@@ -21,11 +21,26 @@
 
 const { OWNER } = require('./expected');
 
+/** @typedef {import('./types').FunctionRecord} FunctionRecord */
+/** @typedef {import('./types').TableRecord} TableRecord */
+/** @typedef {import('./types').PolicyRecord} PolicyRecord */
+/** @typedef {import('./types').TriggerRecord} TriggerRecord */
+/** @typedef {import('./types').EventTriggerRecord} EventTriggerRecord */
+/** @typedef {import('./types').AclPriv} AclPriv */
+
+/**
+ * @param {Map<string, FunctionRecord>} expected
+ * @param {Map<string, FunctionRecord>} actual
+ * @param {{ ignoreRoles?: string[] }} [opts]
+ */
 function compare(expected, actual, opts = {}) {
   const ignoreRoles = new Set(opts.ignoreRoles || []);
 
+  /** @type {import("./types").CompareItem[]} */
   const onlyInMigrations = [];
+  /** @type {import("./types").CompareItem[]} */
   const onlyInDb = [];
+  /** @type {import("./types").CompareItem[]} */
   const different = [];
 
   const keys = new Set([...expected.keys(), ...actual.keys()]);
@@ -54,6 +69,8 @@ function compare(expected, actual, opts = {}) {
       continue;
     }
 
+    if (!e || !a) continue;
+
     const roleDiffs = diffAcl(e, a, ignoreRoles);
     const attrDiffs = diffAttrs(e, a);
     if (roleDiffs.length || attrDiffs.length) {
@@ -72,28 +89,40 @@ function compare(expected, actual, opts = {}) {
   return { onlyInMigrations, onlyInDb, different };
 }
 
+/**
+ * @param {Map<string, AclPriv>} acl
+ * @param {Set<string>} ignoreRoles
+ * @returns {string[]}
+ */
 function rolesOf(acl, ignoreRoles) {
   return [...acl.keys()]
     .filter((r) => r !== OWNER && !ignoreRoles.has(r))
     .sort();
 }
 
+/**
+ * @param {FunctionRecord} e
+ * @param {FunctionRecord} a
+ * @param {Set<string>} ignoreRoles
+ */
 function diffAcl(e, a, ignoreRoles) {
   // Skip the owner, unless the migration grants them a privilege by name.
-  const ownerNamedInMigration = e.acl.has(a.owner);
+  const ownerNamedInMigration = a.owner != null && e.acl.has(a.owner);
 
+  /** @type {Map<string, AclPriv>} */
   const expRoles = new Map();
   for (const [r, p] of e.acl) {
     if (r === OWNER) continue;
     if (ignoreRoles.has(r)) continue;
-    if (r === a.owner && !ownerNamedInMigration) continue;
+    if (a.owner && r === a.owner && !ownerNamedInMigration) continue;
     expRoles.set(r, p);
   }
 
+  /** @type {Map<string, AclPriv>} */
   const actRoles = new Map();
   for (const [r, p] of a.acl) {
     if (r === OWNER) {
-      if (ownerNamedInMigration) actRoles.set(a.owner, p);
+      if (ownerNamedInMigration && a.owner) actRoles.set(a.owner, p);
       continue;
     }
     if (ignoreRoles.has(r)) continue;
@@ -101,17 +130,20 @@ function diffAcl(e, a, ignoreRoles) {
     actRoles.set(r, p);
   }
 
+  /** @type {{ role: string, kind: string, inMigrations?: boolean, inDb?: boolean }[]} */
   const out = [];
   for (const r of new Set([...expRoles.keys(), ...actRoles.keys()])) {
-    const inMig = expRoles.has(r) && expRoles.get(r).execute;
+    const expPriv = expRoles.get(r);
+    const actPriv = actRoles.get(r);
+    const inMig = !!(expPriv && expPriv.execute);
     const inDb = actRoles.has(r);
     if (inMig && !inDb) {
       out.push({ role: r, kind: 'brak-w-bazie' });
     } else if (!inMig && inDb) {
       out.push({ role: r, kind: 'brak-w-migracji' });
     } else if (inMig && inDb) {
-      const go1 = !!expRoles.get(r).grantOption;
-      const go2 = !!actRoles.get(r).grantOption;
+      const go1 = !!(expPriv && expPriv.grantOption);
+      const go2 = !!(actPriv && actPriv.grantOption);
       if (go1 !== go2) {
         out.push({ role: r, kind: 'inna-opcja-nadawania', inMigrations: go1, inDb: go2 });
       }
@@ -127,7 +159,12 @@ function diffAcl(e, a, ignoreRoles) {
  * only a grant on a function created elsewhere, we do not know what the
  * migration says about it, and pretending we do would produce false findings.
  */
+/**
+ * @param {FunctionRecord} e
+ * @param {FunctionRecord} a
+ */
 function diffAttrs(e, a) {
+  /** @type {{ what: string, inMigrations: string, inDb: string }[]} */
   const out = [];
   if (!e.declared) return out;
 
@@ -151,7 +188,12 @@ function diffAttrs(e, a) {
   return out;
 }
 
+/**
+ * @param {{ onlyInMigrations: unknown[], onlyInDb: unknown[], different: unknown[] } | null | undefined} result
+ * @returns {number}
+ */
 function total(result) {
+  if (!result) return 0;
   return result.onlyInMigrations.length + result.onlyInDb.length + result.different.length;
 }
 
@@ -162,9 +204,16 @@ function total(result) {
 // way: RLS off means "anyone with SELECT sees every row", and missing FORCE
 // means "policies do not apply to the table owner".
 
+/**
+ * @param {Map<string, TableRecord>} expected
+ * @param {Map<string, TableRecord>} actual
+ */
 function compareTables(expected, actual) {
+  /** @type {import("./types").CompareItem[]} */
   const onlyInMigrations = [];
+  /** @type {import("./types").CompareItem[]} */
   const onlyInDb = [];
+  /** @type {import("./types").CompareItem[]} */
   const different = [];
 
   for (const key of [...new Set([...expected.keys(), ...actual.keys()])].sort()) {
@@ -183,6 +232,9 @@ function compareTables(expected, actual) {
       continue;
     }
 
+    if (!e || !a) continue;
+
+    /** @type {{ flag: string, inMigrations: boolean, inDb: boolean }[]} */
     const flags = [];
     if (e.rls !== a.rls) flags.push({ flag: 'rls', inMigrations: e.rls, inDb: a.rls });
     if (e.force !== a.force) flags.push({ flag: 'force', inMigrations: e.force, inDb: a.force });
@@ -204,11 +256,19 @@ function compareTables(expected, actual) {
 // of USING and WITH CHECK. Expression bodies are compared after normalization
 // and marked separately — see src/expr.js for why.
 
+/**
+ * @param {Map<string, PolicyRecord>} expected
+ * @param {Map<string, PolicyRecord>} actual
+ * @param {{ compareExpr?: boolean }} [opts]
+ */
 function comparePolicies(expected, actual, opts = {}) {
   const compareExpr = opts.compareExpr !== false;
 
+  /** @type {import("./types").CompareItem[]} */
   const onlyInMigrations = [];
+  /** @type {import("./types").CompareItem[]} */
   const onlyInDb = [];
+  /** @type {import("./types").CompareItem[]} */
   const different = [];
 
   for (const key of [...new Set([...expected.keys(), ...actual.keys()])].sort()) {
@@ -230,6 +290,9 @@ function comparePolicies(expected, actual, opts = {}) {
       continue;
     }
 
+    if (!e || !a) continue;
+
+    /** @type {{ what: string, inMigrations: unknown, inDb: unknown, soft: boolean }[]} */
     const diffs = [];
     if (e.cmd !== a.cmd) diffs.push({ what: 'polecenie', inMigrations: e.cmd, inDb: a.cmd, soft: false });
     if (e.permissive !== a.permissive) {
@@ -244,18 +307,24 @@ function comparePolicies(expected, actual, opts = {}) {
     const ar = [...a.roles].sort().join(', ');
     if (er !== ar) diffs.push({ what: 'role', inMigrations: er, inDb: ar, soft: false });
 
-    for (const [clause, ek, ak] of [['USING', 'using', 'using'], ['WITH CHECK', 'check', 'check']]) {
-      const eHas = e[ek] !== null;
-      const aHas = a[ak] !== null;
+    /** @type {['USING' | 'WITH CHECK', 'using' | 'check'][]} */
+    const clauses = [['USING', 'using'], ['WITH CHECK', 'check']];
+    for (const [clause, key] of clauses) {
+      const eVal = key === 'using' ? e.using : e.check;
+      const aVal = key === 'using' ? a.using : a.check;
+      const eRaw = key === 'using' ? e.usingRaw : e.checkRaw;
+      const aRaw = key === 'using' ? a.usingRaw : a.checkRaw;
+      const eHas = eVal !== null;
+      const aHas = aVal !== null;
       if (eHas !== aHas) {
         diffs.push({
           what: clause, inMigrations: eHas ? 'jest' : 'brak', inDb: aHas ? 'jest' : 'brak', soft: false,
         });
-      } else if (eHas && aHas && compareExpr && e[ek] !== a[ak]) {
+      } else if (eHas && aHas && compareExpr && eVal !== aVal) {
         diffs.push({
           what: clause + ' — tresc',
-          inMigrations: e[ek + 'Raw'] || e[ek],
-          inDb: a[ak + 'Raw'] || a[ak],
+          inMigrations: eRaw || eVal,
+          inDb: aRaw || aVal,
           soft: true,
         });
       }
@@ -272,6 +341,10 @@ function comparePolicies(expected, actual, opts = {}) {
   return { onlyInMigrations, onlyInDb, different };
 }
 
+/**
+ * @param {PolicyRecord} p
+ * @returns {string}
+ */
 function describePolicy(p) {
   return p.schema + '.' + p.table + ' :: "' + p.name + '"';
 }
@@ -289,21 +362,25 @@ function describePolicy(p) {
 // otherwise in six months nobody will remember that a fresh environment does
 // not get it.
 
-const TRIGGER_FIELDS = [
-  ['fn', 'funkcja'],
-  ['timing', 'moment'],
-  ['level', 'poziom'],
-];
-
+/**
+ * @param {Map<string, TriggerRecord>} expected
+ * @param {Map<string, TriggerRecord>} actual
+ * @param {{ allow?: string[], compareExpr?: boolean }} [opts]
+ */
 function compareTriggers(expected, actual, opts = {}) {
   const allow = new Set((opts.allow || []).map((s) => s.toLowerCase()));
   const compareExpr = opts.compareExpr !== false;
 
+  /** @type {import("./types").CompareItem[]} */
   const onlyInMigrations = [];
+  /** @type {import("./types").CompareItem[]} */
   const onlyInDb = [];
+  /** @type {import("./types").CompareItem[]} */
   const different = [];
+  /** @type {import("./types").CompareItem[]} */
   const manual = [];
 
+  /** @param {TriggerRecord} t */
   const allowed = (t) => allow.has(t.key.toLowerCase()) || allow.has(t.name.toLowerCase());
 
   for (const key of [...new Set([...expected.keys(), ...actual.keys()])].sort()) {
@@ -320,12 +397,17 @@ function compareTriggers(expected, actual, opts = {}) {
       continue;
     }
 
+    if (!e || !a) continue;
+
+    /** @type {{ what: string, inMigrations: unknown, inDb: unknown, soft: boolean }[]} */
     const diffs = [];
-    for (const [f, label] of TRIGGER_FIELDS) {
-      if (e[f] !== a[f]) diffs.push({ what: label, inMigrations: e[f], inDb: a[f], soft: false });
-    }
+    if (e.fn !== a.fn) diffs.push({ what: 'funkcja', inMigrations: e.fn, inDb: a.fn, soft: false });
+    if (e.timing !== a.timing) diffs.push({ what: 'moment', inMigrations: e.timing, inDb: a.timing, soft: false });
+    if (e.level !== a.level) diffs.push({ what: 'poziom', inMigrations: e.level, inDb: a.level, soft: false });
+    /** @param {TriggerRecord} x */
     const ev = (x) => [...x.events].sort().join(', ');
     if (ev(e) !== ev(a)) diffs.push({ what: 'zdarzenia', inMigrations: ev(e), inDb: ev(a), soft: false });
+    /** @param {TriggerRecord} x */
     const uc = (x) => [...x.updateColumns].sort().join(', ') || '(wszystkie)';
     if (uc(e) !== uc(a)) diffs.push({ what: 'UPDATE OF', inMigrations: uc(e), inDb: uc(a), soft: false });
     if (e.enabled !== a.enabled) {
@@ -352,11 +434,20 @@ function compareTriggers(expected, actual, opts = {}) {
   return { onlyInMigrations, onlyInDb, different, manual };
 }
 
+/**
+ * @param {Map<string, EventTriggerRecord>} expected
+ * @param {Map<string, EventTriggerRecord>} actual
+ * @param {{ allow?: string[] }} [opts]
+ */
 function compareEventTriggers(expected, actual, opts = {}) {
   const allow = new Set((opts.allow || []).map((s) => s.toLowerCase()));
+  /** @type {import("./types").CompareItem[]} */
   const onlyInMigrations = [];
+  /** @type {import("./types").CompareItem[]} */
   const onlyInDb = [];
+  /** @type {import("./types").CompareItem[]} */
   const different = [];
+  /** @type {import("./types").CompareItem[]} */
   const manual = [];
 
   for (const key of [...new Set([...expected.keys(), ...actual.keys()])].sort()) {
@@ -373,9 +464,13 @@ function compareEventTriggers(expected, actual, opts = {}) {
       continue;
     }
 
+    if (!e || !a) continue;
+
+    /** @type {{ what: string, inMigrations: unknown, inDb: unknown, soft: boolean }[]} */
     const diffs = [];
     if (e.fn !== a.fn) diffs.push({ what: 'funkcja', inMigrations: e.fn, inDb: a.fn, soft: false });
     if (e.event !== a.event) diffs.push({ what: 'zdarzenie', inMigrations: e.event, inDb: a.event, soft: false });
+    /** @param {EventTriggerRecord} x */
     const tg = (x) => x.tags.join(', ') || '(wszystkie)';
     if (tg(e) !== tg(a)) diffs.push({ what: 'TAG', inMigrations: tg(e), inDb: tg(a), soft: false });
     if (e.enabled !== a.enabled) {
@@ -391,14 +486,28 @@ function compareEventTriggers(expected, actual, opts = {}) {
   return { onlyInMigrations, onlyInDb, different, manual };
 }
 
+/**
+ * @param {string} code
+ * @returns {string}
+ */
 function enabledText(code) {
-  return { O: 'wlaczony', D: 'WYLACZONY', R: 'tylko replika', A: 'zawsze' }[code] || String(code);
+  /** @type {Record<string, string>} */
+  const labels = { O: 'wlaczony', D: 'WYLACZONY', R: 'tylko replika', A: 'zawsze' };
+  return labels[code] || String(code);
 }
 
+/**
+ * @param {TriggerRecord} t
+ * @returns {string}
+ */
 function describeTrigger(t) {
   return t.schema + '.' + t.table + ' :: ' + t.name;
 }
 
+/**
+ * @param {EventTriggerRecord} t
+ * @returns {string}
+ */
 function describeEventTrigger(t) {
   return 'event trigger ' + t.name;
 }
