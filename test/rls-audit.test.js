@@ -407,6 +407,364 @@ test('RLS audit: DROP POLICY IF EXISTS of a missing policy does not move the zer
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('RLS audit: service_role-only tables with RLS and REVOKE from anon/authenticated are not flagged', () => {
+  const locked = makeTempMigrations({
+    '20260101000000_lock.sql': [
+      'CREATE TABLE public.internal_jobs (id uuid PRIMARY KEY, payload text);',
+      'ALTER TABLE public.internal_jobs ENABLE ROW LEVEL SECURITY;',
+      'REVOKE ALL ON TABLE public.internal_jobs FROM public, anon, authenticated;',
+      'GRANT ALL ON TABLE public.internal_jobs TO service_role;',
+    ].join('\n'),
+  });
+  const lockedAudit = auditRlsMigrations(locked);
+  assert.deepStrictEqual(
+    lockedAudit.findings.filter((f) => f.ruleId === 'supadrift/rls-no-policies'),
+    []
+  );
+  fs.rmSync(locked, { recursive: true, force: true });
+
+  const forgotten = makeTempMigrations({
+    '20260101000000_gap.sql': [
+      'CREATE TABLE public.internal_jobs (id uuid PRIMARY KEY, payload text);',
+      'ALTER TABLE public.internal_jobs ENABLE ROW LEVEL SECURITY;',
+    ].join('\n'),
+  });
+  const forgottenAudit = auditRlsMigrations(forgotten);
+  assert.deepStrictEqual(
+    forgottenAudit.findings.filter((f) => f.ruleId === 'supadrift/rls-no-policies').map((f) => f.ruleId),
+    ['supadrift/rls-no-policies']
+  );
+  fs.rmSync(forgotten, { recursive: true, force: true });
+
+  const reopened = makeTempMigrations({
+    '20260101000000_reopen.sql': [
+      'CREATE TABLE public.internal_jobs (id uuid PRIMARY KEY, payload text);',
+      'ALTER TABLE public.internal_jobs ENABLE ROW LEVEL SECURITY;',
+      'REVOKE ALL ON TABLE public.internal_jobs FROM public, anon, authenticated;',
+      'GRANT SELECT ON TABLE public.internal_jobs TO anon;',
+    ].join('\n'),
+  });
+  const reopenedAudit = auditRlsMigrations(reopened);
+  assert.equal(
+    reopenedAudit.findings.filter((f) => f.ruleId === 'supadrift/rls-no-policies').length,
+    1,
+    JSON.stringify(reopenedAudit.findings, null, 2)
+  );
+  fs.rmSync(reopened, { recursive: true, force: true });
+
+  const noPublic = makeTempMigrations({
+    '20260101000000_nopublic.sql': [
+      'CREATE TABLE public.internal_jobs (id uuid PRIMARY KEY, payload text);',
+      'ALTER TABLE public.internal_jobs ENABLE ROW LEVEL SECURITY;',
+      'REVOKE ALL ON TABLE public.internal_jobs FROM anon, authenticated;',
+    ].join('\n'),
+  });
+  const noPublicAudit = auditRlsMigrations(noPublic);
+  assert.deepStrictEqual(
+    noPublicAudit.findings.filter((f) => f.ruleId === 'supadrift/rls-no-policies').map((f) => f.level),
+    ['warning']
+  );
+  fs.rmSync(noPublic, { recursive: true, force: true });
+
+  const relocked = makeTempMigrations({
+    '20260101000000_relock.sql': [
+      'CREATE TABLE public.internal_jobs (id uuid PRIMARY KEY, payload text);',
+      'ALTER TABLE public.internal_jobs ENABLE ROW LEVEL SECURITY;',
+      'REVOKE ALL ON TABLE public.internal_jobs FROM public, anon, authenticated;',
+      'GRANT SELECT ON TABLE public.internal_jobs TO anon;',
+      'REVOKE SELECT ON TABLE public.internal_jobs FROM anon;',
+    ].join('\n'),
+  });
+  const relockedAudit = auditRlsMigrations(relocked);
+  assert.deepStrictEqual(
+    relockedAudit.findings.filter((f) => f.ruleId === 'supadrift/rls-no-policies'),
+    []
+  );
+  fs.rmSync(relocked, { recursive: true, force: true });
+});
+
+test('RLS audit: pure public INSERT WITH CHECK (true) is a warning unless SELECT/UPDATE/DELETE/ALL is wide open', () => {
+  const form = makeTempMigrations({
+    '20260101000000_form.sql': [
+      'CREATE TABLE public.feedback (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "feedback_insert" ON public.feedback FOR INSERT TO anon, authenticated WITH CHECK (true);',
+    ].join('\n'),
+  });
+  const formAudit = auditRlsMigrations(form);
+  const formFinding = formAudit.findings.find((f) => f.ruleId === 'supadrift/rls-permissive-write');
+  assert.ok(formFinding, JSON.stringify(formAudit.findings, null, 2));
+  assert.deepStrictEqual(
+    { level: formFinding.level, errors: formAudit.counts.errors, warnings: formAudit.counts.warnings },
+    { level: 'warning', errors: 0, warnings: 1 }
+  );
+  fs.rmSync(form, { recursive: true, force: true });
+
+  const readable = makeTempMigrations({
+    '20260101000000_open.sql': [
+      'CREATE TABLE public.feedback (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "feedback_insert" ON public.feedback FOR INSERT TO anon WITH CHECK (true);',
+      'CREATE POLICY "feedback_read" ON public.feedback FOR SELECT TO anon USING (true);',
+    ].join('\n'),
+  });
+  const authenticatedRead = makeTempMigrations({
+    '20260101000000_authread.sql': [
+      'CREATE TABLE public.feedback (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "feedback_insert" ON public.feedback FOR INSERT TO authenticated WITH CHECK (true);',
+      'CREATE POLICY "feedback_read" ON public.feedback FOR SELECT TO authenticated USING (true);',
+    ].join('\n'),
+  });
+  const readableAudit = auditRlsMigrations(readable);
+  const readableFinding = readableAudit.findings.find((f) => f.ruleId === 'supadrift/rls-permissive-write');
+  assert.ok(readableFinding, JSON.stringify(readableAudit.findings, null, 2));
+  assert.equal(readableFinding.level, 'error');
+  fs.rmSync(readable, { recursive: true, force: true });
+
+  const authenticatedAudit = auditRlsMigrations(authenticatedRead);
+  const authenticatedFinding = authenticatedAudit.findings.find((f) => f.ruleId === 'supadrift/rls-permissive-write');
+  assert.ok(authenticatedFinding, JSON.stringify(authenticatedAudit.findings, null, 2));
+  assert.equal(authenticatedFinding.level, 'error');
+  fs.rmSync(authenticatedRead, { recursive: true, force: true });
+
+  const deletable = makeTempMigrations({
+    '20260101000000_delete.sql': [
+      'CREATE TABLE public.feedback (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "feedback_insert" ON public.feedback FOR INSERT TO anon WITH CHECK (true);',
+      'CREATE POLICY "feedback_delete" ON public.feedback FOR DELETE TO anon USING (true);',
+    ].join('\n'),
+  });
+  const deletableAudit = auditRlsMigrations(deletable);
+  const insertFinding = deletableAudit.findings.find((f) => /feedback_insert/.test(f.object || ''));
+  assert.ok(insertFinding, JSON.stringify(deletableAudit.findings, null, 2));
+  assert.equal(insertFinding.level, 'error');
+  fs.rmSync(deletable, { recursive: true, force: true });
+
+  const tenant = makeTempMigrations({
+    '20260101000000_posts.sql': [
+      'CREATE TABLE public.posts (id uuid PRIMARY KEY, user_id uuid, body text);',
+      'ALTER TABLE public.posts ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_insert" ON public.posts FOR INSERT TO anon, authenticated WITH CHECK (true);',
+    ].join('\n'),
+  });
+  const tenantAudit = auditRlsMigrations(tenant);
+  const tenantFinding = tenantAudit.findings.find((f) => f.ruleId === 'supadrift/rls-permissive-write');
+  assert.ok(tenantFinding, JSON.stringify(tenantAudit.findings, null, 2));
+  assert.deepStrictEqual({ level: tenantFinding.level }, { level: 'error' });
+  fs.rmSync(tenant, { recursive: true, force: true });
+
+  const repeated = makeTempMigrations({
+    '20260101000000_repeat.sql': [
+      'CREATE TABLE public.posts (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.posts ADD COLUMN user_id uuid;',
+      'CREATE TABLE IF NOT EXISTS public.posts (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.posts ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_insert" ON public.posts FOR INSERT TO anon WITH CHECK (true);',
+    ].join('\n'),
+  });
+  const repeatedAudit = auditRlsMigrations(repeated);
+  const repeatedFinding = repeatedAudit.findings.find((f) => f.ruleId === 'supadrift/rls-permissive-write');
+  assert.ok(repeatedFinding, JSON.stringify(repeatedAudit.findings, null, 2));
+  assert.deepStrictEqual({ level: repeatedFinding.level }, { level: 'error' });
+  fs.rmSync(repeated, { recursive: true, force: true });
+
+  const liked = makeTempMigrations({
+    '20260101000000_like.sql': [
+      'CREATE TABLE public.posts (id uuid PRIMARY KEY, user_id uuid, body text);',
+      'CREATE TABLE public.posts_copy (LIKE public.posts INCLUDING ALL);',
+      'ALTER TABLE public.posts_copy ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_copy_insert" ON public.posts_copy FOR INSERT TO anon WITH CHECK (true);',
+    ].join('\n'),
+  });
+  const likedAudit = auditRlsMigrations(liked);
+  const likedFinding = likedAudit.findings.find((f) => /posts_copy_insert/.test(f.object || ''));
+  assert.ok(likedFinding, JSON.stringify(likedAudit.findings, null, 2));
+  assert.deepStrictEqual({ level: likedFinding.level }, { level: 'error' });
+  fs.rmSync(liked, { recursive: true, force: true });
+
+  const inherited = makeTempMigrations({
+    '20260101000000_inherit.sql': [
+      'CREATE TABLE public.posts (id uuid PRIMARY KEY, user_id uuid, body text);',
+      'CREATE TABLE public.posts_child () INHERITS (public.posts);',
+      'ALTER TABLE public.posts_child ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_child_insert" ON public.posts_child FOR INSERT TO anon WITH CHECK (true);',
+      'CREATE TABLE public.posts_part PARTITION OF public.posts FOR VALUES IN (1);',
+      'ALTER TABLE public.posts_part ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_part_insert" ON public.posts_part FOR INSERT TO anon WITH CHECK (true);',
+    ].join('\n'),
+  });
+  const inheritedAudit = auditRlsMigrations(inherited);
+  const inheritedLevels = inheritedAudit.findings
+    .filter((f) => f.ruleId === 'supadrift/rls-permissive-write')
+    .map((f) => f.level)
+    .sort();
+  assert.deepStrictEqual(inheritedLevels, ['error', 'error']);
+  fs.rmSync(inherited, { recursive: true, force: true });
+
+  const updateOpen = makeTempMigrations({
+    '20260101000000_upd.sql': [
+      'CREATE TABLE public.feedback (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.feedback ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "feedback_update" ON public.feedback FOR UPDATE TO anon USING (true);',
+      'CREATE POLICY "feedback_all" ON public.feedback FOR ALL TO public USING (true) WITH CHECK (true);',
+      'CREATE POLICY "feedback_delete" ON public.feedback FOR DELETE TO anon USING (true);',
+    ].join('\n'),
+  });
+  const updateAudit = auditRlsMigrations(updateOpen);
+  const updateLevels = updateAudit.findings
+    .filter((f) => f.ruleId === 'supadrift/rls-permissive-write')
+    .map((f) => f.level)
+    .sort();
+  assert.deepStrictEqual(updateLevels, ['error', 'error', 'error']);
+  fs.rmSync(updateOpen, { recursive: true, force: true });
+});
+
+test('RLS audit: LIKE child of a GRANT-only parent keeps INSERT WITH CHECK (true) as an error', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_grantparent.sql': [
+      'GRANT SELECT ON TABLE public.posts TO authenticated;',
+      'CREATE TABLE public.posts_copy (LIKE public.posts INCLUDING ALL);',
+      'ALTER TABLE public.posts_copy ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_copy_insert" ON public.posts_copy FOR INSERT TO anon WITH CHECK (true);',
+    ].join('\n'),
+  });
+  try {
+    const audit = auditRlsMigrations(dir);
+    const finding = audit.findings.find((f) => /posts_copy_insert/.test(f.object || ''));
+    assert.ok(finding, JSON.stringify(audit.findings, null, 2));
+    assert.deepStrictEqual({ level: finding.level }, { level: 'error' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('RLS audit: LIKE child keeps a copied tenant column after the parent is recreated without it', () => {
+  const dir = makeTempMigrations({
+    '20260101000000_recreate.sql': [
+      'CREATE TABLE public.posts (id uuid PRIMARY KEY, user_id uuid, body text);',
+      'CREATE TABLE public.posts_copy (LIKE public.posts INCLUDING ALL);',
+      'DROP TABLE public.posts;',
+      'CREATE TABLE public.posts (id uuid PRIMARY KEY, body text);',
+      'ALTER TABLE public.posts_copy ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "posts_copy_insert" ON public.posts_copy FOR INSERT TO anon WITH CHECK (true);',
+    ].join('\n'),
+  });
+  try {
+    const audit = auditRlsMigrations(dir);
+    const finding = audit.findings.find((f) => /posts_copy_insert/.test(f.object || ''));
+    assert.ok(finding, JSON.stringify(audit.findings, null, 2));
+    assert.deepStrictEqual({ level: finding.level }, { level: 'error' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('RLS audit: missing SET search_path stays an error; explicit SET search_path without pg_temp is a warning', () => {
+  const missing = makeTempMigrations({
+    '20260101000000_missing.sql': [
+      'CREATE TABLE public.ok (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.ok ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "ok_read" ON public.ok FOR SELECT TO authenticated USING (auth.uid() = id);',
+      'CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN END; $$;',
+    ].join('\n'),
+  });
+  const missingAudit = auditRlsMigrations(missing);
+  const missingFinding = missingAudit.findings.find((f) => f.ruleId === 'supadrift/security-definer-missing-search-path');
+  assert.ok(missingFinding, JSON.stringify(missingAudit.findings, null, 2));
+  assert.deepStrictEqual({ level: missingFinding.level }, { level: 'error' });
+  fs.rmSync(missing, { recursive: true, force: true });
+
+  const tempFirst = makeTempMigrations({
+    '20260101000000_temp.sql': [
+      'CREATE TABLE public.ok (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.ok ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "ok_read" ON public.ok FOR SELECT TO authenticated USING (auth.uid() = id);',
+      'CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_temp, public AS $$ BEGIN END; $$;',
+    ].join('\n'),
+  });
+  const tempAudit = auditRlsMigrations(tempFirst);
+  const tempFinding = tempAudit.findings.find((f) => f.ruleId === 'supadrift/security-definer-missing-search-path');
+  assert.ok(tempFinding, JSON.stringify(tempAudit.findings, null, 2));
+  assert.deepStrictEqual({ level: tempFinding.level }, { level: 'error' });
+  fs.rmSync(tempFirst, { recursive: true, force: true });
+
+  const pinned = makeTempMigrations({
+    '20260101000000_public.sql': [
+      'CREATE TABLE public.ok (id uuid PRIMARY KEY);',
+      'ALTER TABLE public.ok ENABLE ROW LEVEL SECURITY;',
+      'CREATE POLICY "ok_read" ON public.ok FOR SELECT TO authenticated USING (auth.uid() = id);',
+      'CREATE FUNCTION public.f() RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$ BEGIN END; $$;',
+      "CREATE FUNCTION public.g() RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$ BEGIN END; $$;",
+    ].join('\n'),
+  });
+  const pinnedAudit = auditRlsMigrations(pinned);
+  const publicFinding = pinnedAudit.findings.find((f) => (f.object || '').includes('public.f'));
+  assert.ok(publicFinding, JSON.stringify(pinnedAudit.findings, null, 2));
+  assert.deepStrictEqual({ level: publicFinding.level }, { level: 'warning' });
+  assert.deepStrictEqual(
+    pinnedAudit.findings.filter((f) => (f.object || '').includes('public.g')),
+    []
+  );
+  fs.rmSync(pinned, { recursive: true, force: true });
+});
+
+test('CLI --rls discovers nested supabase/migrations and accepts --rls <dir>', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-nested-'));
+  const nested = path.join(root, 'apps', 'web', 'supabase', 'migrations');
+  fs.mkdirSync(nested, { recursive: true });
+  fs.mkdirSync(path.join(root, 'node_modules', 'supabase', 'migrations'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'node_modules', 'supabase', 'migrations', 'ignored.sql'),
+    'CREATE TABLE public.ignored (id int);\n', 'utf8');
+  fs.writeFileSync(path.join(nested, '20260101000000_ok.sql'), [
+    'CREATE TABLE public.ok (id uuid PRIMARY KEY);',
+    'ALTER TABLE public.ok ENABLE ROW LEVEL SECURITY;',
+    'CREATE POLICY "ok_read" ON public.ok FOR SELECT TO authenticated USING (auth.uid() = id);',
+  ].join('\n'), 'utf8');
+
+  try {
+    const viaMigrations = spawnSync(process.execPath, [BIN, '--rls', '--migrations', root], {
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    assert.deepStrictEqual({ status: viaMigrations.status }, { status: 0 });
+    assert.match(viaMigrations.stdout || '', /CLEAN/);
+    assert.match(viaMigrations.stderr || '', /using migrations directory/);
+
+    const viaRlsDir = spawnSync(process.execPath, [BIN, '--rls', root], {
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    assert.equal(viaRlsDir.status, 0, 'stderr: ' + viaRlsDir.stderr + '\nstdout: ' + viaRlsDir.stdout);
+    assert.match(viaRlsDir.stdout || '', /CLEAN/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CLI --rls names nested migrations directories when several are found', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supadrift-nested-many-'));
+  const a = path.join(root, 'apps', 'a', 'supabase', 'migrations');
+  const b = path.join(root, 'apps', 'b', 'supabase', 'migrations');
+  fs.mkdirSync(a, { recursive: true });
+  fs.mkdirSync(b, { recursive: true });
+  fs.writeFileSync(path.join(a, '001.sql'), 'CREATE TABLE public.a (id int);\n', 'utf8');
+  fs.writeFileSync(path.join(b, '001.sql'), 'CREATE TABLE public.b (id int);\n', 'utf8');
+  try {
+    const r = spawnSync(process.execPath, [BIN, '--rls', '--migrations', root], {
+      encoding: 'utf8',
+      timeout: 30000,
+    });
+    assert.deepStrictEqual({ status: r.status, stdout: r.stdout || '' }, { status: 2, stdout: '' });
+    assert.match(r.stderr || '', /multiple migrations directories/i);
+    assert.match(r.stderr || '', /apps\/a\/supabase\/migrations/);
+    assert.match(r.stderr || '', /apps\/b\/supabase\/migrations/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('RLS audit: ALTER POLICY without CREATE does not treat omitted clauses as true', () => {
   const roleOnly = makeTempMigrations({
     '20260101000000_alter.sql': [

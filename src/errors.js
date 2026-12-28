@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * @typedef {Error & { supadriftExit?: number, supadriftFatal?: boolean }} SupadriftError
+ * @typedef {Error & { supadriftExit?: number, supadriftFatal?: boolean, supadriftEmptyStdout?: boolean }} SupadriftError
  */
 
 /**

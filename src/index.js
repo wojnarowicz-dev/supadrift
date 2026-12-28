@@ -1,6 +1,6 @@
 'use strict';
 
-// Library entry point. The command line lives in bin/supadrift.js.
+// Library entry point. The command line lives in bin/supadrift.mjs.
 
 module.exports = {
   ...require('./tokenizer'),

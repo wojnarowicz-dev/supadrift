@@ -6,6 +6,7 @@ const readline = require('readline');
 const { auditRlsMigrations, buildRlsSarif, renderRlsReport } = require('./rls-audit');
 const { buildExpected } = require('./expected');
 const { loadConfigFile } = require('./config');
+const { resolveSqlMigrationsDir } = require('./migrations-dir');
 
 /** @type {unknown} */
 const PKG_RAW = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
@@ -87,11 +88,21 @@ function handleToolCall(name, args = {}) {
         content: [{ type: 'text', text: 'Missing required argument: migrationsDir' }],
       };
     }
-    const resolved = path.resolve(dir);
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    const requested = path.resolve(dir);
+    if (!fs.existsSync(requested) || !fs.statSync(requested).isDirectory()) {
       return {
         isError: true,
-        content: [{ type: 'text', text: 'Migrations directory not found: ' + resolved }],
+        content: [{ type: 'text', text: 'Migrations directory not found: ' + requested }],
+      };
+    }
+    let resolved;
+    try {
+      resolved = resolveSqlMigrationsDir(requested).dir;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        isError: true,
+        content: [{ type: 'text', text: message }],
       };
     }
     const loaded = loadConfigFile({
@@ -135,11 +146,21 @@ function handleToolCall(name, args = {}) {
         content: [{ type: 'text', text: 'Missing required argument: migrationsDir' }],
       };
     }
-    const resolved = path.resolve(dir);
-    if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+    const requested = path.resolve(dir);
+    if (!fs.existsSync(requested) || !fs.statSync(requested).isDirectory()) {
       return {
         isError: true,
-        content: [{ type: 'text', text: 'Migrations directory not found: ' + resolved }],
+        content: [{ type: 'text', text: 'Migrations directory not found: ' + requested }],
+      };
+    }
+    let resolved;
+    try {
+      resolved = resolveSqlMigrationsDir(requested).dir;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return {
+        isError: true,
+        content: [{ type: 'text', text: message }],
       };
     }
     const schemas = Array.isArray(args.schemas) && args.schemas.length
