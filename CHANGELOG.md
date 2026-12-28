@@ -4,6 +4,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+* Claude Code can install this repository as a plugin with `/plugin install wojnarowicz-dev/supadrift`. The plugin ships `.claude-plugin/plugin.json` and the `/supadrift` command, which runs the local CLI against SQL migrations.
 * The step summary overflow note uses the singular `finding` when one extra row is hidden. SARIF `helpUri` values point at per-rule anchors in `docs/reference.md`. Workflow Actions are pinned to commit SHAs. The GitHub Action lowercases `format`, keeps `json` stdout parseable, prints one set of annotations for `GITHUB`, and removes a generated temp SARIF when `sarif-file` is empty and upload is off. On exit 2, `format: json` leaves the CLI JSON on stdout and writes the could-not-check diagnostic to stderr.
 * GitHub Action writes a Markdown job summary, prints a human finding summary instead of raw SARIF JSON, skips `npm ci` in offline `rls` mode, emits pull request annotations by default, and can upload SARIF with a SHA-pinned `upload-sarif` step.
 * CLI `--format github` prints GitHub workflow commands. `--quiet` / `-q` suppresses non-essential stdout while keeping exit codes and machine-readable formats.

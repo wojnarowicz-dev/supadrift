@@ -3,6 +3,7 @@
   "owner": {
     "name": "wojnarowicz-dev"
   },
+  "description": "Read-only CLI that compares Supabase SQL migrations with live database permissions and audits RLS.",
   "plugins": [
     {
       "name": "supadrift",

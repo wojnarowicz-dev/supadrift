@@ -8,25 +8,49 @@
 [![npm](https://img.shields.io/npm/v/supadrift.svg)](https://www.npmjs.com/package/supadrift)
 [![MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-<sub>Claude Code plugin · MCP server · GitHub Action · Node 18+ · Linux and Windows</sub>
+<sub>Claude Code plugin · MCP server · GitHub Action · Node 18+ · macOS, Linux, and Windows</sub>
 
-[Quick start](#quick-start) · [GitHub Action](#github-action) · [What it checks](#what-it-checks) · [MCP](#mcp) · [Reference](docs/reference.md)
+[Requirements](#requirements) · [Install](#install) · [GitHub Action](#github-action) · [What it checks](#what-it-checks) · [MCP](#mcp) · [Reference](docs/reference.md)
 
 ![supadrift catching permission drift in a dark terminal](https://raw.githubusercontent.com/wojnarowicz-dev/supadrift/main/docs/demo.svg)
 
 </div>
 
-Schema diff tools compare tables, columns, and indexes. supadrift compares who is allowed to do what: `GRANT`/`REVOKE` on functions, RLS policies, `SECURITY DEFINER` `search_path`, and table or column grants. It is read-only, independent of Supabase, and documented in full in [docs/reference.md](docs/reference.md).
+supadrift is a read-only CLI that compares who is allowed to do what in SQL migrations with the permissions a Supabase database actually enforces.
 
-Supabase Security Advisor looks only at the database. File-only linters look only at the migrations. The gap between those two views is a real class of bug: a `revoke` without a matching `grant`, a policy that exists only in production, or a `SECURITY DEFINER` function whose `search_path` both sides agree on and both get wrong.
+## Requirements
 
-## Quick start
+- Node.js 18 or newer
+- One runtime dependency: `pg`, loaded only when connecting to a live database
+- macOS, Linux, and Windows
 
-From a clone, run the offline audit against the example migrations. The `examples/migrations` directory ships with the clone; it is not included in the npm package.
+## Install
 
 ```bash
-npx supadrift --rls --migrations examples/migrations
+npx supadrift --rls --migrations supabase/migrations                 # offline RLS audit
+npx supadrift --rls --migrations supabase/migrations --format sarif  # SARIF 2.1.0 on stdout
+npx supadrift --rls --migrations supabase/migrations --format github # CI annotations
+npx supadrift --version                                             # print the installed version
 ```
+
+Use with Claude Code (v2.1.337+): `/plugin install wojnarowicz-dev/supadrift`
+
+From a clone, confirm the install with `npx supadrift --version` and `npx supadrift --rls --migrations examples/migrations`. The example files exit `1`. The `examples/migrations` directory ships with the clone; it is not included in the npm package.
+
+```text
+supadrift — RLS & Security Policy Audit
+Migrations: examples/migrations (1 file(s))
+Checked: 2 table(s), 1 policy/policies, 0 function(s)
+
+[ERROR] [supadrift/rls-not-enabled] 001_init.sql:5
+  Table public.items is created without ALTER TABLE public.items ENABLE ROW LEVEL SECURITY.
+
+Summary: 1 finding(s) (1 error(s), 0 warning(s)).
+```
+
+The CLI prints the resolved absolute path on the `Migrations:` line; the block above shows the directory as passed. Exit `1` means findings were reported.
+
+## Quick start
 
 For your own project:
 
@@ -40,7 +64,7 @@ To compare the migrations with the live database through a linked Supabase CLI:
 npx supadrift --via-cli --migrations supabase/migrations
 ```
 
-Node 18 or newer. `--via-cli` reads a project already linked in the Supabase CLI and needs no password. Without the CLI, put the address in `SUPADRIFT_DB_URL` or `.env` — never as an argument. The report defaults to English; `--lang pl` switches it to Polish.
+`--via-cli` reads a project already linked in the Supabase CLI and needs no password. Without the CLI, put the address in `SUPADRIFT_DB_URL` or `.env` — never as an argument. The report defaults to English; `--lang pl` switches it to Polish.
 
 `--help` lists every flag. Exit code `2` means the tool could not check, which is not the same as a clean run.
 
@@ -48,7 +72,7 @@ This page describes 0.3.0. npm still serves 0.2.1; until 0.3.0 is published, ins
 
 The demo reports `IN BOTH, BUT DIFFERENT` for `public.restore_note(uuid)`: the database grants `EXECUTE` to `service_role`; the migrations do not. After the revoke from `public`, the same function is listed under `NO CALLABLE ROLE` — only the owner can call it.
 
-The demo SVG runs `supadrift --via-cli --migrations supabase/migrations`, which compares migrations against a linked database. That is a different mode from the offline `--rls` audit in Quick start.
+The demo SVG runs `supadrift --via-cli --migrations supabase/migrations`, which compares migrations against a linked database. That is a different mode from the offline `--rls` audit above.
 
 | exit | meaning |
 |---|---|
@@ -68,6 +92,8 @@ The demo SVG runs `supadrift --via-cli --migrations supabase/migrations`, which 
 | policies | command, kind, roles, `USING`, `WITH CHECK` |
 | triggers | table triggers and event triggers |
 | intent check for tables | RLS enabled with zero policies |
+
+21 rules: 17 drift rules in `src/rules.js` and 4 offline RLS rules in `src/rls-audit.js`. Counted on Node.js with `node -e "console.log(require('./src/rules').RULES.length + require('./src/rls-audit').RLS_RULES.length)"`.
 
 Atlas, pg-schema-diff, and Liquibase remain the right tools for structural schema drift. Details: [docs/reference.md — Scope](docs/reference.md#scope).
 

@@ -23,6 +23,10 @@ Windows.
 
 `npm run gate` runs the commands in the README and compares them with what the tool prints. Unset `SUPADRIFT_DB_URL` first, or the gate will try to use it. The tests need no database.
 
+## Verifying your change
+
+Reproduce CI locally with `npm ci && npm test && npm run gate`.
+
 1. Write the test first and run it on the old code. It has to fail there.
 2. Change the code until it passes, and run the whole suite.
 3. Keep one subject per pull request, on its own branch, and say in it what was
