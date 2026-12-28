@@ -247,6 +247,27 @@ test('init keeps the on-disk migrations directory spelling in the workflow path'
   }
 });
 
+test('init follows a symlink or junction to the migrations directory', () => {
+  const project = tempProject();
+  try {
+    const real = path.join(project, 'db', 'migrations');
+    fs.mkdirSync(real, { recursive: true });
+    fs.writeFileSync(path.join(real, '001_init.sql'), 'create table public.items (id bigint primary key);\n', 'utf8');
+    fs.mkdirSync(path.join(project, 'supabase'));
+    const link = path.join(project, 'supabase', 'migrations');
+    try {
+      fs.symlinkSync(real, link, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (err) {
+      assert.fail('could not create a directory link for the migrations path: ' + err.message);
+    }
+    const r = run(['init', '--dry-run'], project);
+    assert.equal(r.status, 0, (r.stderr || '') + (r.stdout || ''));
+    assert.match(r.stdout || '', /path: supabase\/migrations\s*$/m);
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true });
+  }
+});
+
 test('package.json has no install hook that would run init automatically', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   const scripts = pkg.scripts || {};

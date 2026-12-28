@@ -19,10 +19,19 @@ function workflowPath(cwd) {
   return path.join(cwd, ...WORKFLOW_REL_PARTS);
 }
 
+function isDirectoryOrDirLink(abs) {
+  try {
+    return fs.statSync(abs).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function listDirNames(abs) {
   try {
     return fs.readdirSync(abs, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
+      .filter((entry) => entry.isDirectory()
+        || (entry.isSymbolicLink() && isDirectoryOrDirLink(path.join(abs, entry.name))))
       .map((entry) => entry.name);
   } catch {
     return [];
