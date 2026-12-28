@@ -29,6 +29,8 @@ test('README.md states requirements before install and documents Claude Code', (
   assert.match(text, /npx supadrift --version/);
   assert.match(text, /npx supadrift --rls --migrations examples\/migrations/);
   assert.doesNotMatch(text, /README\.pl\.md|docs\/[^\s)]+\.pl\.md/);
+  assert.match(text, /Catch Supabase schema, migration, and RLS policy drift before deploy/);
+  assert.match(text, /uses: wojnarowicz-dev\/supadrift@v0/);
 });
 
 test('README.md quotes the real offline audit of examples/migrations', () => {
