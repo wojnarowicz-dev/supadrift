@@ -35,6 +35,7 @@ const { auditRlsMigrations, buildRlsSarif, renderRlsReport } = require('../src/r
 const { findingsFromSarif, formatGithubOutput } = require('../src/github-format');
 const { startMcpServer } = require('../src/mcp');
 const { loadConfigFile } = require('../src/config');
+const { runInit } = require('../src/init');
 
 function parseArgs(argv, lang) {
   const o = {
@@ -239,6 +240,10 @@ async function main() {
   const badLang = invalidLang(argv);
   if (badLang !== null) {
     throw exitError(badLang === '' ? t(lang, 'langNeedsValue') : t(lang, 'langUnknown'), 2);
+  }
+
+  if (argv[0] === 'init') {
+    return runInit(argv.slice(1), { cwd: process.cwd() });
   }
 
   const o = parseArgs(argv, lang);
