@@ -49,7 +49,21 @@ test('commands/supadrift.md exists and is non-empty', () => {
   assert.ok(fs.existsSync(COMMAND), 'commands/supadrift.md is missing');
   const text = read(COMMAND).trim();
   assert.ok(text.length > 0, 'commands/supadrift.md is empty');
-  assert.match(text, /npx supadrift/);
+  assert.match(text, /node "\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/supadrift\.js"/);
+  assert.doesNotMatch(text, /npx /);
   assert.match(text, /--rls/);
   assert.match(text, /exit code/i);
+  const frontmatter = text.split('---\n')[1] || '';
+  const description = /^description:\s*(.+)$/m.exec(frontmatter);
+  assert.ok(description, 'command YAML needs a description');
+  assert.equal(description[1].includes('\n'), false);
+  assert.doesNotMatch(description[1], /^\s*[\[{]/);
+});
+
+test('skills/supadrift/SKILL.md runs the bundled CLI and does not invoke npx', () => {
+  const skill = path.join(ROOT, 'skills', 'supadrift', 'SKILL.md');
+  assert.ok(fs.existsSync(skill), 'skills/supadrift/SKILL.md is missing');
+  const text = read(skill);
+  assert.match(text, /node "\$\{CLAUDE_PLUGIN_ROOT\}\/bin\/supadrift\.js"/);
+  assert.doesNotMatch(text, /npx /);
 });
