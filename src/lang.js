@@ -322,6 +322,14 @@ const S = {
     en: 'supadrift does not send queries containing the word {0}',
     pl: 'supadrift nie wysyła zapytań zawierających słowo {0}',
   },
+  initExists: {
+    en: '.github/workflows/supadrift.yml already exists. Re-run with --force to overwrite.',
+    pl: '.github/workflows/supadrift.yml już istnieje. Uruchom ponownie z --force, aby nadpisać.',
+  },
+  initWrote: {
+    en: 'Wrote .github/workflows/supadrift.yml',
+    pl: 'Zapisano .github/workflows/supadrift.yml',
+  },
 };
 
 function t(lang, key, ...args) {
@@ -339,6 +347,7 @@ function helpText(lang) {
       '',
       'UŻYCIE',
       '  supadrift [opcje]',
+      '  supadrift init [--dry-run] [--force]',
       '',
       'POŁĄCZENIE (szczegóły w README, sekcja „Połączenie”)',
       '  Adres bazy WYŁĄCZNIE ze zmiennej środowiskowej albo z .env:',
@@ -413,6 +422,7 @@ function helpText(lang) {
     '',
     'USAGE',
     '  supadrift [options]',
+    '  supadrift init [--dry-run] [--force]',
     '',
     'CONNECTION (details in the README, "Connecting")',
     '  The database address comes ONLY from an environment variable or from .env:',

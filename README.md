@@ -129,6 +129,8 @@ jobs:
 
 The action annotates the pull request diff by default. Live drift against a database, and optional SARIF upload to code scanning, are in [`examples/supadrift-workflow.yml`](examples/supadrift-workflow.yml). Details: [docs/reference.md — In CI](docs/reference.md#in-ci).
 
+Optional: `supadrift init` writes `.github/workflows/supadrift.yml`. `--dry-run` prints the file and writes nothing. In Claude Code, `/supadrift-init` shows the preview and writes only after you confirm.
+
 <details>
 <summary>Upload SARIF to code scanning</summary>
 
