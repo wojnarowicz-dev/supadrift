@@ -4,6 +4,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { buildExpected } = require('./expected');
 const { classify, HYGIENE } = require('./secdef');
+const { replay } = require('./tablegrants');
+const { resolveSqlMigrationsDir } = require('./migrations-dir');
 const { RLS_META, enrichRules, sarifReportingDescriptor } = require('./rule-meta');
 
 const SARIF_SCHEMA = 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json';
@@ -33,7 +35,9 @@ const RLS_RULES = [
     short: 'Table has RLS enabled but defines zero RLS policies.',
     full: 'Enabling Row Level Security without defining any policies denies all access for '
       + 'non-bypass roles (anon and authenticated). This often indicates an incomplete migration '
-      + 'or an unintended silent lockout.',
+      + 'or an unintended silent lockout. A table that enables RLS and revokes anon and '
+      + 'authenticated with no remaining grants to public, anon, or authenticated is treated as '
+      + 'an intentional service_role-only table and is not reported.',
   },
   {
     id: 'supadrift/rls-permissive-write',
@@ -42,7 +46,9 @@ const RLS_RULES = [
     short: 'Overly permissive RLS policy allows unrestricted writes (USING (true) or WITH CHECK (true)).',
     full: 'A permissive RLS policy on INSERT, UPDATE, DELETE, or ALL with an always-true predicate '
       + '(USING (true) or WITH CHECK (true)) for public, anon, or authenticated allows any caller '
-      + 'in that role to mutate rows without ownership or authorization checks.',
+      + 'in that role to mutate rows without ownership or authorization checks. A pure INSERT '
+      + 'WITH CHECK (true) policy with no wide-open SELECT, UPDATE, DELETE, or ALL policy on the '
+      + 'same table is reported as a warning.',
   },
   {
     id: 'supadrift/security-definer-missing-search-path',
@@ -50,8 +56,9 @@ const RLS_RULES = [
     defaultLevel: 'error',
     short: 'SECURITY DEFINER function is missing an explicit SET search_path.',
     full: 'A SECURITY DEFINER function runs with the privileges of its owner. Without an explicit '
-      + "SET search_path = '' or SET search_path = public, pg_temp clause, a caller can hijack "
-      + 'unqualified object resolution and escalate privileges.',
+      + "SET search_path clause, a caller can hijack unqualified object resolution and escalate "
+      + "privileges. SET search_path = '' is accepted. An explicit SET search_path = public "
+      + '(or another schema list) that omits pg_temp is reported as a warning.',
   },
 ];
 
@@ -59,7 +66,14 @@ const ENRICHED_RLS_RULES = enrichRules(RLS_RULES, RLS_META);
 /** @type {Map<string, RuleDef>} */
 const RLS_RULE_MAP = new Map(ENRICHED_RLS_RULES.map((r) => [r.id, r]));
 const WRITE_COMMANDS = new Set(['insert', 'update', 'delete', 'all']);
+const EXPOSURE_COMMANDS = new Set(['select', 'update', 'delete', 'all']);
 const EXPOSED_ROLES = new Set(['public', 'anon', 'authenticated']);
+const INSERT_EXPOSURE_ROLES = new Set(['public', 'anon']);
+const SERVICE_ROLE_LOCK_ROLES = ['public', 'anon', 'authenticated'];
+const TENANT_COLUMNS = new Set([
+  'user_id', 'owner_id', 'account_id', 'tenant_id', 'organization_id',
+  'role', 'plan', 'subscription_status',
+]);
 
 /**
  * @param {unknown} expr
@@ -132,6 +146,98 @@ function laterLocation(files, a, b) {
   const bi = files.indexOf(b.file);
   if (ai !== bi) return ai > bi ? a : b;
   return (a.line || 0) >= (b.line || 0) ? a : b;
+}
+
+/**
+ * @param {string[] | undefined} roles
+ * @returns {string[]}
+ */
+function exposedRolesOf(roles) {
+  const list = (roles && roles.length ? roles : ['public']).map((r) => String(r).toLowerCase());
+  return list.filter((r) => EXPOSED_ROLES.has(r));
+}
+
+/**
+ * Replay migration GRANT/REVOKE ops from an empty baseline and decide whether
+ * the table is the canonical Supabase service_role-only pattern: RLS is on,
+ * anon and authenticated were revoked, and no exposed role still holds a grant.
+ *
+ * @param {TableRecord} tbl
+ * @returns {boolean}
+ */
+function isServiceRoleOnlyTable(tbl) {
+  if (!tbl.rls) return false;
+  const ops = tbl.ops || [];
+  /** @type {Map<string, boolean>} */
+  const truncateRevoked = new Map();
+  for (const role of SERVICE_ROLE_LOCK_ROLES) truncateRevoked.set(role, false);
+
+  for (const op of ops) {
+    const coversTruncate = op.op === 'revoke' && (op.all || (op.privs || []).includes('truncate'));
+    const grantsAccess = op.op === 'grant';
+    for (const role of op.roles || []) {
+      const name = String(role).toLowerCase();
+      if (!truncateRevoked.has(name)) continue;
+      if (coversTruncate) truncateRevoked.set(name, true);
+      if (grantsAccess) truncateRevoked.set(name, false);
+    }
+  }
+  for (const role of SERVICE_ROLE_LOCK_ROLES) {
+    if (!truncateRevoked.get(role)) return false;
+  }
+
+  const replayed = replay(ops, new Map(), 150000);
+  for (const role of EXPOSED_ROLES) {
+    const privs = replayed.table.get(role);
+    if (privs && privs.size) return false;
+  }
+  for (const perCol of replayed.columns.values()) {
+    for (const role of EXPOSED_ROLES) {
+      const privs = perCol.get(role);
+      if (privs && privs.size) return false;
+    }
+  }
+  return true;
+}
+
+/** @param {TableRecord | undefined} tbl @returns {boolean} */
+function tableHasTenantColumn(tbl) {
+  const columns = (tbl && tbl.columns) || [];
+  return columns.some((name) => TENANT_COLUMNS.has(String(name).toLowerCase()));
+}
+
+/**
+ * @param {PolicyRecord} pol
+ * @returns {boolean}
+ */
+function selectAlwaysTrue(pol) {
+  const hasUsing = predicatePresent(pol.using, pol.usingRaw);
+  if (!hasUsing) return pol.declared !== false;
+  return isAlwaysTrueExpr(pol.using || pol.usingRaw);
+}
+
+/**
+ * True when the table has a permissive SELECT/UPDATE/DELETE/ALL policy for an
+ * exposed role whose predicate is always true.
+ *
+ * @param {PolicyRecord[]} tablePolicies
+ * @returns {boolean}
+ */
+function tableHasWideOpenExposure(tablePolicies) {
+  for (const pol of tablePolicies) {
+    if (pol.permissive === false) continue;
+    const roles = (pol.roles && pol.roles.length ? pol.roles : ['public']).map((r) => String(r).toLowerCase());
+    if (!roles.some((r) => INSERT_EXPOSURE_ROLES.has(r))) continue;
+    const cmd = String(pol.cmd || 'all').toLowerCase();
+    if (!EXPOSURE_COMMANDS.has(cmd)) continue;
+    if (cmd === 'select') {
+      if (selectAlwaysTrue(pol)) return true;
+      continue;
+    }
+    const predicates = writePredicates(cmd, pol);
+    if (predicates.usingTrue || predicates.checkTrue) return true;
+  }
+  return false;
 }
 
 /**
@@ -255,8 +361,16 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
   const schemaSet = new Set(schemas.map((s) => String(s).toLowerCase()));
   const allowNoPolicy = new Set((opts.allowNoPolicy || []).map((s) => String(s).toLowerCase()));
   const allowSearchPath = new Set((opts.allowSearchPath || []).map((s) => String(s).toLowerCase()));
+  const resolved = resolveSqlMigrationsDir(
+    migrationsDir,
+    'directory contains no .sql file at all: ' + path.resolve(migrationsDir)
+      + '\n\nAn empty expected image compared against a database would produce a result\n'
+      + 'that must not be trusted, so supadrift stops here. Check the --migrations path.'
+      + '\nIf this is a repository root, pass the nested supabase/migrations directory.'
+  );
+  const resolvedDir = resolved.dir;
 
-  const expected = buildExpected(migrationsDir, {
+  const expected = buildExpected(resolvedDir, {
     schemas,
     asOf: opts.asOf || null,
   });
@@ -300,7 +414,10 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
       });
     } else {
       const tablePolicies = policiesByTable.get(fullName) || [];
-      if (tablePolicies.length === 0
+      const exposedPolicies = tablePolicies.filter((pol) => exposedRolesOf(pol.roles).length > 0);
+      if (exposedPolicies.length === 0
+        && tablePolicies.length === 0
+        && !isServiceRoleOnlyTable(tbl)
         && !allowNoPolicy.has(fullName.toLowerCase())
         && !allowNoPolicy.has(String(tbl.name).toLowerCase())) {
         const loc = noPolicyLocation(tbl, expected.files);
@@ -343,10 +460,15 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
 
     if (clauses.length > 0) {
       const fullName = pol.schema + '.' + pol.table;
+      const tablePolicies = policiesByTable.get(fullName) || [];
+      const table = expected.tables.get(fullName);
+      const insertOnly = cmd === 'insert'
+        && !tableHasWideOpenExposure(tablePolicies)
+        && !tableHasTenantColumn(table);
       findings.push({
         ruleId: 'supadrift/rls-permissive-write',
-        level: 'error',
-        severity: 'high',
+        level: insertOnly ? 'warning' : 'error',
+        severity: insertOnly ? 'medium' : 'high',
         key: fullName + '::' + pol.name,
         object: pol.name + ' on ' + fullName,
         file: pol.lastChangedIn || pol.createdIn || null,
@@ -383,10 +505,11 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
       } else {
         reason = "has pg_temp before other schemas in SET search_path (move pg_temp to the end, e.g. SET search_path = public, pg_temp).";
       }
+      const incompletePin = hygiene === HYGIENE.BEZ_PG_TEMP;
       findings.push({
         ruleId: 'supadrift/security-definer-missing-search-path',
-        level: 'error',
-        severity: 'high',
+        level: incompletePin ? 'warning' : 'error',
+        severity: incompletePin ? 'medium' : 'high',
         key: fn.key || fnLabel,
         object: fnLabel,
         file: fn.lastChangedIn || fn.createdIn || fn.declaredIn || null,
@@ -397,7 +520,7 @@ function auditRlsMigrations(migrationsDir, opts = {}) {
   }
 
   return {
-    migrationsDir: path.resolve(migrationsDir),
+    migrationsDir: path.resolve(resolvedDir),
     files: expected.files,
     schemas,
     counts: {

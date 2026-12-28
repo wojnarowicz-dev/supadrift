@@ -131,6 +131,7 @@ function buildExpected(migrationsDir, opts = {}) {
     let sql;
     try {
       sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+      if (sql.charCodeAt(0) === 0xFEFF) sql = sql.slice(1);
     } catch (e) {
       // EACCES, EISDIR, the file disappeared mid-run — each of these means we
       // DID NOT READ this migration. Skipping it silently would falsify the result.
@@ -455,9 +456,11 @@ function onCreateTable(st, ctx, i) {
   const schema = qn.schema || 'public';
   const key = tableKey(schema, qn.name);
   ctx.stats.tables++;
+  const columns = readCreateTableColumns(t, qn.next);
   const existingTable = ctx.tables.get(key);
   if (existingTable) {
     existingTable.declared = true;
+    if (columns.length) existingTable.columns = columns;
     return;
   }
   ctx.tables.set(key, {
@@ -473,7 +476,30 @@ function onCreateTable(st, ctx, i) {
     lastPolicyLine: 0,
     touched: [],
     ops: [],
+    columns,
   });
+}
+
+const TABLE_CONSTRAINT_HEADS = new Set([
+  'constraint', 'primary', 'unique', 'check', 'foreign', 'exclude', 'like',
+]);
+
+/** @param {Token[]} tokens @param {number} start @returns {string[]} */
+function readCreateTableColumns(tokens, start) {
+  let i = start;
+  while (tokens[i] && !(tokens[i]?.t === 'punct' && tokens[i]?.v === '(')) i++;
+  if (!tokens[i]) return [];
+  const end = skipParens(tokens, i);
+  /** @type {string[]} */
+  const columns = [];
+  for (const grp of splitTopLevel(tokens.slice(i + 1, end - 1), ',')) {
+    const head = grp[0];
+    if (!head || head.t !== 'word') continue;
+    const name = head.q ? head.v : head.v.toLowerCase();
+    if (!head.q && TABLE_CONSTRAINT_HEADS.has(name)) continue;
+    columns.push(name);
+  }
+  return columns;
 }
 
 /**
@@ -490,11 +516,38 @@ function ensureTable(ctx, schema, name) {
       key, schema: schema || 'public', name,
       rls: false, force: false,
       declared: false, createdIn: null, createdLine: 0,
-      lastPolicyFile: null, lastPolicyLine: 0, touched: [], ops: [],
+      lastPolicyFile: null, lastPolicyLine: 0, touched: [], ops: [], columns: [],
     };
     ctx.tables.set(key, tb);
   }
   return tb;
+}
+
+/**
+ * @param {Statement} st
+ * @param {ApplyCtx} ctx
+ * @param {number} i
+ */
+/** @param {Statement} st @param {ApplyCtx} ctx @param {string} schema @param {string} table @param {number} from @returns {void} */
+function recordAddedColumns(st, ctx, schema, table, from) {
+  const t = st.tokens;
+  for (let i = from; i < t.length; i++) {
+    const tok = t[i];
+    if (!tok || tok.t !== 'word' || tok.q || tok.v !== 'add') continue;
+    let j = i + 1;
+    if (t[j] && t[j]?.t === 'word' && !t[j]?.q && t[j]?.v === 'column') j++;
+    if (t[j] && t[j]?.t === 'word' && !t[j]?.q && t[j]?.v === 'if'
+      && t[j + 1] && t[j + 1]?.v === 'not' && t[j + 2] && t[j + 2]?.v === 'exists') {
+      j += 3;
+    }
+    const col = t[j];
+    if (!col || col.t !== 'word') continue;
+    const name = col.q ? col.v : col.v.toLowerCase();
+    if (!col.q && TABLE_CONSTRAINT_HEADS.has(name)) continue;
+    const tb = ensureTable(ctx, schema, table);
+    if (!tb.columns) tb.columns = [];
+    if (!tb.columns.includes(name)) tb.columns.push(name);
+  }
 }
 
 /**
@@ -513,6 +566,7 @@ function onAlterTable(st, ctx, i) {
   if (t[i] && t[i]?.t === 'punct' && t[i]?.v === '*') i++;
 
   const schema = qn.schema || 'public';
+  recordAddedColumns(st, ctx, schema, qn.name, i);
 
   const ren = findSeq(t, i, ['rename', 'to']);
   if (ren !== -1) {

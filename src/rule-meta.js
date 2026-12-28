@@ -94,9 +94,9 @@ const ENGLISH_HELP = {
   'supadrift/trigger-missing-in-db': 'The migrations create this trigger, but it is not present in the database. The trigger function exists, but nothing calls it.',
   'supadrift/trigger-missing-in-migrations': 'The trigger binding exists only in this database. A fresh environment will not get it. Event triggers often have to be created by hand because they need a superuser.',
   'supadrift/rls-not-enabled': 'The table was created without enabling Row Level Security. On Supabase, tables in exposed schemas such as public can then be read or modified through PostgREST.',
-  'supadrift/rls-no-policies': 'RLS is enabled and the table defines zero policies, which denies access for anon and authenticated. This often means an incomplete migration or an unintended lockout.',
-  'supadrift/rls-permissive-write': 'A permissive write policy uses an always-true predicate for public, anon, or authenticated, so any caller in that role can mutate rows without an ownership check.',
-  'supadrift/security-definer-missing-search-path': 'A SECURITY DEFINER function has no explicit SET search_path. A caller can hijack unqualified name resolution and escalate privileges.',
+  'supadrift/rls-no-policies': 'RLS is enabled and the table defines zero policies, which denies access for anon and authenticated. This often means an incomplete migration or an unintended lockout. A table that enables RLS and revokes anon and authenticated with no remaining grants to public, anon, or authenticated is treated as service_role-only and is not reported.',
+  'supadrift/rls-permissive-write': 'A permissive write policy uses an always-true predicate for public, anon, or authenticated, so any caller in that role can mutate rows without an ownership check. A pure INSERT WITH CHECK (true) policy with no wide-open SELECT, UPDATE, DELETE, or ALL policy on the same table is a warning.',
+  'supadrift/security-definer-missing-search-path': 'A SECURITY DEFINER function with no explicit SET search_path is an error. An explicit SET search_path that omits pg_temp is a warning. SET search_path = \'\' is accepted.',
 };
 
 /**

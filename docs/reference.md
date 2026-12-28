@@ -668,7 +668,7 @@ agreed with the migration and both were wrong. Drift there is **zero**, and the
 intent check still says `dead: in both`. That scenario is the first test in
 `test/intent.test.js` and runs without a database.
 
-All of it: `npm test` — 322 tests, no connection to anything.
+All of it: `npm test` — 338 tests, no connection to anything.
 
 ## The six triggers that were not in the mock
 
@@ -835,7 +835,8 @@ and it turns out to be no easier to avoid in the tooling that hunts it.
 --config <file>         exception lists (default supadrift.json)
 --fix <file>            write the repair migration to a file
 --no-fix                do not print the repair migration
---rls                   offline RLS & SECURITY DEFINER SQL audit (no DB required)
+--rls [dir]             offline RLS & SECURITY DEFINER SQL audit (no DB required)
+--debug                 print a stack trace on an internal error (also DEBUG=1)
 --format <text|json|sarif|github>  stdout output format (default: text)
 --mcp                   start MCP stdio server (alias: supadrift mcp)
 --json                  output as JSON

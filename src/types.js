@@ -49,6 +49,7 @@
  *   lang: Lang,
  *   version: boolean,
  *   quiet: boolean,
+ *   debug: boolean,
  *   configFile?: string | null
  * }} CliOptions
  */
@@ -142,6 +143,7 @@
  *   lastPolicyLine: number,
  *   touched: Touch[],
  *   ops: TableGrantOp[],
+ *   columns?: string[],
  *   owner?: string,
  *   partitioned?: boolean,
  *   acl?: Map<string, Set<string>>,

@@ -134,11 +134,14 @@ test('describeTarget never returns the user or the password', () => {
 // --- THERE WAS A GAP: a net under errors outside the promise chain ----------
 
 test('the process has handlers for errors outside the promise chain', () => {
-  const src = fs.readFileSync(BIN, 'utf8');
+  const cli = fs.readFileSync(path.join(__dirname, '..', 'src', 'cli.js'), 'utf8');
+  const mjs = fs.readFileSync(path.join(__dirname, '..', 'bin', 'supadrift.mjs'), 'utf8');
   // Without them Node prints a raw error object with a stack and bypasses redact().
-  assert.match(src, /process\.on\('uncaughtException'/);
-  assert.match(src, /process\.on\('unhandledRejection'/);
-  assert.match(src, /secrets\.redact\(text\)/);
+  assert.match(cli, /process\.on\('uncaughtException'/);
+  assert.match(cli, /process\.on\('unhandledRejection'/);
+  assert.match(cli, /secrets\.redact/);
+  assert.match(mjs, /await import\('\.\.\/src\/cli\.mjs'\)/);
+  assert.match(mjs, /process\.exitCode = 2/);
 });
 
 test('the pg driver has a listener for an asynchronous connection error', () => {

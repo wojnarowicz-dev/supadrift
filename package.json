@@ -26,7 +26,7 @@
   "license": "MIT",
   "author": "Aleksander Wojnarowicz",
   "bin": {
-    "supadrift": "bin/supadrift.js"
+    "supadrift": "bin/supadrift.mjs"
   },
   "main": "src/index.js",
   "exports": {
